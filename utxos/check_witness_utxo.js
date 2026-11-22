@@ -1,8 +1,8 @@
 const {createHash} = require('node:crypto');
 
-const {scriptAsScriptElements} = require('@alexbosworth/blockchain');
 const {OP_EQUAL} = require('bitcoin-ops');
 const {OP_HASH160} = require('bitcoin-ops');
+const {scriptAsScriptElements} = require('@alexbosworth/blockchain');
 
 const checkWitnessVersion = require('./check_witness_version');
 const isWitnessProgramLength = require('./is_witness_program_length');

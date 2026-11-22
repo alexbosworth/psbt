@@ -3,8 +3,9 @@ const {OP_1} = require('bitcoin-ops');
 const {OP_16} = require('bitcoin-ops');
 const {OP_PUSHDATA1} = require('bitcoin-ops');
 
+const {witnessVersionZero} = require('./constants');
+
 const programStart = 2;
-const versionZero = 0;
 
 /** Read the version and program of a script that is exactly a witness program
 
@@ -39,6 +40,6 @@ module.exports = ({script}) => {
 
   return {
     program: script.subarray(programStart),
-    version: opCode === OP_0 ? versionZero : opCode - OP_1 + 1,
+    version: opCode === OP_0 ? witnessVersionZero : opCode - OP_1 + 1,
   };
 };

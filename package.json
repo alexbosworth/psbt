@@ -4,7 +4,7 @@
     "url": "https://x.com/alexbosworth"
   },
   "dependencies": {
-    "@alexbosworth/blockchain": "4.12.0",
+    "@alexbosworth/blockchain": "5.0.0",
     "bip66": "2.0.0",
     "bitcoin-ops": "1.4.1",
     "pushdata-bitcoin": "1.0.1",
@@ -38,5 +38,5 @@
   "scripts": {
     "test": "node --experimental-test-coverage --test"
   },
-  "version": "7.0.1"
+  "version": "8.0.0"
 }

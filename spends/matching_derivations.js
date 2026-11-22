@@ -1,9 +1,9 @@
 const {checkedKeys} = require('./../script');
 const {p2pkhHashByteLength} = require('./../utxos/constants');
 const {witnessProgram} = require('./../utxos');
+const {witnessVersionZero} = require('./../utxos/constants');
 
 const bufferAsHex = buffer => buffer.toString('hex');
-const versionZero = 0;
 
 /** Collect the BIP 32 derivations of keys that scripts check signatures with
 
@@ -56,7 +56,7 @@ module.exports = ({derivations, scripts}) => {
     const checked = checkedKeys({script: bufferAsHex(script)});
     const {program, version} = witnessProgram({script});
 
-    const isVersionZero = version === versionZero;
+    const isVersionZero = version === witnessVersionZero;
 
     // A version 0 program of a key hash pays to the key with that hash
     if (isVersionZero && program.length === p2pkhHashByteLength) {

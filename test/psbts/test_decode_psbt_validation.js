@@ -40,6 +40,13 @@ const tests = {
     err: 'ExpectedUnsignedTransaction',
     msg: 'The whole global section is read before requiring a transaction',
   },
+  a_global_section_that_ends_without_a_transaction_is_rejected: {
+    args: {
+      psbt: '70736274ff01fb0400000000',
+    },
+    err: 'ExpectedUnsignedTransaction',
+    msg: 'A PSBT that ends in its global section needs a transaction',
+  },
   an_unsupported_version_is_rejected: {
     args: {
       psbt: '70736274ff0100520200000001e1566307bde0cab07ccaba4fc101a34a102c436dcdcbc6a3d2e8da58fe8488e80000000000ffffffff01409c00000000000016001455555555555555555555555555555555555555550000000001fb0402000000000000',
@@ -945,7 +952,7 @@ const tests = {
   },
   proprietary_keys_with_identifiers_and_subtypes_are_accepted: {
     args: {
-      psbt: '70736274ff010052020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c00000000000016001455555555555555555555555555555555555555550000000008fc0570736274780003c0ffee0dfc00ff0000000000000080abcd00000cfc057073627478fd0001beef01010008fc05707362747801010200',
+      psbt: '70736274ff010052020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c00000000000016001455555555555555555555555555555555555555550000000008fc0570736274780003c0ffee09fc00fe00000002abcd00000cfc057073627478fd0001beef01010008fc05707362747801010200',
     },
     msg: 'Proprietary keys with an identifier and subtype are kept',
     result: {
@@ -979,7 +986,7 @@ const tests = {
           value: 'c0ffee',
         },
         {
-          type: 'fc00ff0000000000000080abcd',
+          type: 'fc00fe00000002abcd',
           value: '',
         },
         {
@@ -998,7 +1005,7 @@ const tests = {
           value: 'c0ffee',
         },
         {
-          type: 'fc00ff0000000000000080abcd',
+          type: 'fc00fe00000002abcd',
           value: '',
         },
       ],
@@ -1032,35 +1039,50 @@ const tests = {
     err: 'ExpectedSubtypeInProprietaryKey',
     msg: 'A proprietary key subtype must be minimally encoded',
   },
-  hash_preimages_that_match_their_hashes_are_accepted: {
+  a_proprietary_key_with_an_oversized_subtype_is_rejected: {
+    args: {
+      psbt: '70736274ff010052020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c00000000000016001455555555555555555555555555555555555555550000000007fc00fe0100000200000000',
+    },
+    err: 'ExpectedProprietaryKeySubtypeWithinSizeLimit',
+    msg: 'A proprietary key subtype above 0x02000000 is rejected',
+  },
+  hash_preimages_that_match_their_hashes_are_decoded: {
     args: {
       psbt: '70736274ff010052020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c00000000000016001455555555555555555555555555555555555555550000000000150a5f0db60133b07c60425104ce7c62f3d797af667a08707265696d616765210b107661134f21fc7c02223d50ab9eb3600bc3ffc3712423a1e47bb1f9a9dbf55f08707265696d616765150c5d134d6fcd67e60ff01353700cd6aaa2bf568c7008707265696d616765210d6c60f404f8167a38fc70eaf8aa17ac351023bef86bcb9d1086a19afe95bd533308707265696d6167650000',
     },
-    msg: 'Hash preimages that hash to their keys are kept',
+    msg: 'Hash preimages that hash to their keys are decoded',
     result: {
       inputs: [
         {
-          unrecognized_attributes: [
+          preimages: [
             {
-              type: '0a5f0db60133b07c60425104ce7c62f3d797af667a',
-              value: '707265696d616765',
+              hash: '5f0db60133b07c60425104ce7c62f3d797af667a',
+              hash_function: 'ripemd160',
+              preimage: '707265696d616765',
             },
             {
-              type: '0b107661134f21fc7c02223d50ab9eb3600bc3ffc3712423a1e47bb1f9a9dbf55f',
-              value: '707265696d616765',
+              hash: '107661134f21fc7c02223d50ab9eb3600bc3ffc3712423a1e47bb1f9a9dbf55f',
+              hash_function: 'sha256',
+              preimage: '707265696d616765',
             },
             {
-              type: '0c5d134d6fcd67e60ff01353700cd6aaa2bf568c70',
-              value: '707265696d616765',
+              hash: '5d134d6fcd67e60ff01353700cd6aaa2bf568c70',
+              hash_function: 'hash160',
+              preimage: '707265696d616765',
             },
             {
-              type: '0d6c60f404f8167a38fc70eaf8aa17ac351023bef86bcb9d1086a19afe95bd5333',
-              value: '707265696d616765',
+              hash: '6c60f404f8167a38fc70eaf8aa17ac351023bef86bcb9d1086a19afe95bd5333',
+              hash_function: 'hash256',
+              preimage: '707265696d616765',
             },
           ],
         },
       ],
-      outputs: [{}],
+      outputs: [
+        {
+
+        },
+      ],
       pairs: [
         {
           type: '00',
@@ -1107,17 +1129,24 @@ const tests = {
     err: 'ExpectedPreimageMatchingHash',
     msg: 'A hash preimage must hash to its key',
   },
-  a_very_large_unknown_key_type_is_accepted: {
+  a_key_type_above_the_largest_compact_size_is_rejected: {
     args: {
       psbt: '70736274ff010052020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c000000000000160014555555555555555555555555555555555555555500000000000affffffffffffffff7faa01bb0000',
     },
-    msg: 'Unknown key types beyond the safe number limit are kept',
+    err: 'ExpectedPsbtKeyTypeWithinSizeLimit',
+    msg: 'Key types above 0x02000000 are rejected, as in Bitcoin Core',
+  },
+  the_largest_key_type_is_kept_as_unrecognized: {
+    args: {
+      psbt: '70736274ff010052020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c0000000000001600145555555555555555555555555555555555555555000000000006fe00000002aa01bb0000',
+    },
+    msg: 'A key type of 0x02000000 is kept as an unrecognized attribute',
     result: {
       inputs: [
         {
           unrecognized_attributes: [
             {
-              type: 'ffffffffffffffff7faa',
+              type: 'fe00000002aa',
               value: 'bb',
             },
           ],
@@ -1130,12 +1159,40 @@ const tests = {
           value: '020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c000000000000160014555555555555555555555555555555555555555500000000',
         },
         {
-          type: 'ffffffffffffffff7faa',
+          type: 'fe00000002aa',
           value: 'bb',
         },
       ],
       unsigned_transaction: '020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c000000000000160014555555555555555555555555555555555555555500000000',
     },
+  },
+  a_key_type_just_above_the_largest_size_is_rejected: {
+    args: {
+      psbt: '70736274ff010052020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c0000000000001600145555555555555555555555555555555555555555000000000006fe01000002aa01bb0000',
+    },
+    err: 'ExpectedPsbtKeyTypeWithinSizeLimit',
+    msg: 'A key type of 0x02000001 is rejected',
+  },
+  a_key_length_above_the_largest_compact_size_is_rejected: {
+    args: {
+      psbt: '70736274ff010052020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c00000000000016001455555555555555555555555555555555555555550000000000fe01000002aa',
+    },
+    err: 'ExpectedPsbtKeyOrValueWithinSizeLimit',
+    msg: 'A key longer than 0x02000000 bytes is rejected',
+  },
+  a_value_length_above_the_largest_compact_size_is_rejected: {
+    args: {
+      psbt: '70736274ff010052020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c0000000000001600145555555555555555555555555555555555555555000000000001aafe01000002',
+    },
+    err: 'ExpectedPsbtKeyOrValueWithinSizeLimit',
+    msg: 'A value longer than 0x02000000 bytes is rejected',
+  },
+  a_value_of_the_largest_compact_size_needs_its_bytes: {
+    args: {
+      psbt: '70736274ff010052020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c0000000000001600145555555555555555555555555555555555555555000000000001aafe00000002',
+    },
+    err: 'ExpectedMoreBytesForPsbtKeyOrValue',
+    msg: 'A value of 0x02000000 bytes must have all of its bytes',
   },
   a_non_minimal_very_large_key_type_is_rejected: {
     args: {
@@ -1642,6 +1699,92 @@ const tests = {
       ],
       unsigned_transaction: '02000000016274b8a4b394b2d9b97b3c1290fdccfa83f10042f628c4c0d8686d90b41db7490000000000ffffffff0150c3000000000000160014777777777777777777777777777777777777777700000000',
     },
+  },
+  musig2_fields_are_checked_and_decoded: {
+    args: {
+      psbt: '70736274ff010052020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c00000000000016001455555555555555555555555555555555555555550000000000221a02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd134202c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee502f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9431b02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee502e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd134202c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee502f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9631c02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee502e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13424242424242424242424242424242424242424242424242424242424242424220070707070707070707070707070707070707070707070707070707070707070700220802e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd134202c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee502f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f900',
+    },
+    msg: 'Valid MuSig2 fields of inputs and outputs are decoded',
+    result: {
+      inputs: [
+        {
+          musig2_partial_signatures: [
+            {
+              aggregate_key: '02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13',
+              leaf_hash: '4242424242424242424242424242424242424242424242424242424242424242',
+              partial_signature: '0707070707070707070707070707070707070707070707070707070707070707',
+              participant_key: '02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5',
+            },
+          ],
+          musig2_participants: [
+            {
+              aggregate_key: '02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13',
+              participant_keys: [
+                '02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5',
+                '02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9',
+              ],
+            },
+          ],
+          musig2_public_nonces: [
+            {
+              aggregate_key: '02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13',
+              participant_key: '02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5',
+              public_nonce: '02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee502f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9',
+            },
+          ],
+        },
+      ],
+      outputs: [
+        {
+          musig2_participants: [
+            {
+              aggregate_key: '02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13',
+              participant_keys: [
+                '02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5',
+                '02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9',
+              ],
+            },
+          ],
+        },
+      ],
+      pairs: [
+        {
+          type: '00',
+          value: '020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c000000000000160014555555555555555555555555555555555555555500000000',
+        },
+        {
+          type: '1a02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13',
+          value: '02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee502f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9',
+        },
+        {
+          type: '1b02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee502e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13',
+          value: '02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee502f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9',
+        },
+        {
+          type: '1c02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee502e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd134242424242424242424242424242424242424242424242424242424242424242',
+          value: '0707070707070707070707070707070707070707070707070707070707070707',
+        },
+        {
+          type: '0802e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13',
+          value: '02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee502f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9',
+        },
+      ],
+      unsigned_transaction: '020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c000000000000160014555555555555555555555555555555555555555500000000',
+    },
+  },
+  a_musig2_partial_signature_of_the_wrong_size_is_rejected: {
+    args: {
+      psbt: '70736274ff010052020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c00000000000016001455555555555555555555555555555555555555550000000000431c02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee502e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd131f070707070707070707070707070707070707070707070707070707070707070000',
+    },
+    err: 'ExpectedValidSizeForMusig2PartialSignature',
+    msg: 'A MuSig2 partial signature must be 32 bytes',
+  },
+  a_musig2_output_with_an_invalid_aggregate_key_is_rejected: {
+    args: {
+      psbt: '70736274ff010052020000000111111111111111111111111111111111111111111111111111111111111111110000000000ffffffff01409c0000000000001600145555555555555555555555555555555555555555000000000000220802ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff2102c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee500',
+    },
+    err: 'ExpectedValidMusig2AggregatePublicKey',
+    msg: 'A MuSig2 output aggregate key must be a valid public key',
   },
 };
 

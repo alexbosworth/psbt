@@ -1227,6 +1227,8 @@ Object.keys(tests).map(t => tests[t]).forEach(({args, err, msg, result}) => {
           equal(partial.hash_type, expected.partial_sig[j].hash_type);
           equal(partial.public_key, expected.partial_sig[j].public_key);
           equal(partial.signature, expected.partial_sig[j].signature);
+
+          return;
         });
       }
 
@@ -1302,6 +1304,8 @@ Object.keys(tests).map(t => tests[t]).forEach(({args, err, msg, result}) => {
     decoded.pairs.forEach((pair, i) => {
       equal(pair.type, result.pairs[i].type, i);
       equal(pair.value, result.pairs[i].value, i);
+
+      return;
     });
 
     return;

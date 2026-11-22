@@ -1,15 +1,15 @@
 const {numberAsCompactInt} = require('@alexbosworth/blockchain');
 
 const hash256 = require('./hash256');
+const {sigHashAnyoneCanPay} = require('./../psbts/constants');
+const {sigHashNone} = require('./../psbts/constants');
+const {sigHashOutputTypeMask} = require('./../psbts/constants');
+const {sigHashSingle} = require('./../psbts/constants');
 const {tokensAsBuffer} = require('./../transactions');
 const {uint32AsBuffer} = require('./../transactions');
 
-const anyoneCanPayFlag = 0x80;
 const encode = number => numberAsCompactInt({number}).encoded;
 const hexAsBuffer = hex => Buffer.from(hex, 'hex');
-const outputTypeMask = 0x1f;
-const sigHashNone = 2;
-const sigHashSingle = 3;
 const zeroHash = Buffer.alloc(32);
 
 /** Calculate the BIP 143 signature hash of a version 0 witness input
@@ -39,10 +39,10 @@ const zeroHash = Buffer.alloc(32);
   }
 */
 module.exports = ({hashes, parts, script, sighash, tokens, vin}) => {
-  const outputType = sighash & outputTypeMask;
+  const outputType = sighash & sigHashOutputTypeMask;
   const scriptCode = hexAsBuffer(script);
 
-  const isAnyoneCanPay = !!(sighash & anyoneCanPayFlag);
+  const isAnyoneCanPay = !!(sighash & sigHashAnyoneCanPay);
   const isSingle = outputType === sigHashSingle;
 
   const isAllOutputs = !isSingle && outputType !== sigHashNone;

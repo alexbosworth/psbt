@@ -34,7 +34,7 @@ const {isArray} = Array;
       [bip32_derivations]: [{
         fingerprint: <Public Key Fingerprint Hex String>
         [leaf_hashes]: [<Taproot Leaf Hash Hex String>]
-        [path]: <BIP 32 Child / Hardened Child / Index Derivation Path String>
+        [path]: <BIP 32 Child/HardenedChild/Index Derivation Path String>
         public_key: <Public Key Hex String>
       }]
       [final_scriptsig]: <Final ScriptSig Hex String>

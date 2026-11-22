@@ -1,15 +1,30 @@
+const {controlBlockBaseHexLength} = require('./constants');
+const {controlBlockMaxHexLength} = require('./constants');
+const {controlBlockNodeHexLength} = require('./constants');
 const {decodeSignature} = require('./../signatures');
+const {fingerprintHexLength} = require('./constants');
 const {isBip32Path} = require('./../bip32');
 const {maxUint32} = require('./../psbts/constants');
 const types = require('./../psbts/types');
 
-const fingerprintHexLength = 8;
+const hashFunctions = Object.values(types.preimage_hash_functions);
 const hexAsBuffer = hex => Buffer.from(hex, 'hex');
 const {isArray} = Array;
+const isHash = n => typeof n === 'string' && /^[0-9a-f]{64}$/i.test(n);
 const isHex = n => typeof n === 'string' && /^(?:[0-9a-f]{2})*$/i.test(n);
 const isIndex = (n, count) => Number.isInteger(n) && n >= 0 && n < count;
-const isTxId = n => typeof n === 'string' && /^[0-9a-f]{64}$/i.test(n);
+const isTxId = isHash;
 const isUint32 = n => Number.isInteger(n) && n >= 0 && n <= maxUint32;
+const isXOnlyKey = isHash;
+
+// A control block is a base and then up to 128 hashes of its path
+const isControlBlockLength = n => {
+  if (n < controlBlockBaseHexLength || n > controlBlockMaxHexLength) {
+    return false;
+  }
+
+  return !((n - controlBlockBaseHexLength) % controlBlockNodeHexLength);
+};
 
 /** Check the arguments of a PSBT update before anything is encoded
 
@@ -36,6 +51,11 @@ const isUint32 = n => Number.isInteger(n) && n >= 0 && n <= maxUint32;
         [path]: <BIP 32 Derivation Path String>
         public_key: <Public Key Hex String>
       }]
+      [preimages]: [{
+        hash_function: <Hash Function Name String>
+        preimage: <Preimage Hex String>
+        vin: <Input Index Number>
+      }]
       [redeem_scripts]: [<Hex Encoded Redeem Script String>]
       [sighashes]: [{
         id: <Transaction Id String>
@@ -49,7 +69,18 @@ const isUint32 = n => Number.isInteger(n) && n >= 0 && n <= maxUint32;
         vin: <Signature Input Index Number>
       }]
       [taproot_inputs]: [{
+        [internal_key]: <Taproot Internal X Only Public Key Hex String>
         [key_spend_sig]: <Taproot Key Spend Signature Hex String>
+        [leaf_scripts]: [{
+          control_block: <Taproot Control Block Hex String>
+          script: <Taproot Leaf Script Hex String>
+        }]
+        [root_hash]: <Taproot Merkle Root Hash Hex String>
+        [script_signatures]: [{
+          leaf_hash: <Taproot Leaf Hash Hex String>
+          public_key: <Leaf Script X Only Public Key Hex String>
+          signature: <Taproot Script Spend Signature Hex String>
+        }]
         vin: <Input Index Number>
       }]
       [transactions]: [<Hex Encoded Transaction String>]
@@ -72,6 +103,7 @@ module.exports = ({transaction, update}) => {
   const lists = [
     update.additional_attributes,
     update.bip32_derivations,
+    update.preimages,
     update.redeem_scripts,
     update.sighashes,
     update.signatures,
@@ -229,6 +261,22 @@ module.exports = ({transaction, update}) => {
     return;
   });
 
+  (update.preimages || []).forEach(n => {
+    if (!isIndex(n.vin, inputsCount)) {
+      throw new Error('ExpectedInputIndexForPreimageToUpdatePsbt');
+    }
+
+    if (!hashFunctions.includes(n.hash_function)) {
+      throw new Error('ExpectedKnownHashFunctionForPreimageToUpdatePsbt');
+    }
+
+    if (!isHex(n.preimage)) {
+      throw new Error('ExpectedHexPreimageToUpdatePsbt');
+    }
+
+    return;
+  });
+
   (update.taproot_inputs || []).forEach(input => {
     if (!isIndex(input.vin, inputsCount)) {
       throw new Error('ExpectedInputIndexForTaprootInputToUpdatePsbt');
@@ -244,6 +292,77 @@ module.exports = ({transaction, update}) => {
     if (input.key_spend_sig !== undefined && !isHex(input.key_spend_sig)) {
       throw new Error('ExpectedHexKeySpendSignatureForTaprootInput');
     }
+
+    if (input.internal_key !== undefined && !isXOnlyKey(input.internal_key)) {
+      throw new Error('ExpectedXOnlyInternalKeyForTaprootInput');
+    }
+
+    if (input.root_hash !== undefined && !isHash(input.root_hash)) {
+      throw new Error('ExpectedRootHashForTaprootInput');
+    }
+
+    const leafScripts = input.leaf_scripts;
+    const scriptSignatures = input.script_signatures;
+
+    if (leafScripts !== undefined && !isArray(leafScripts)) {
+      throw new Error('ExpectedArrayOfLeafScriptsForTaprootInput');
+    }
+
+    if (scriptSignatures !== undefined && !isArray(scriptSignatures)) {
+      throw new Error('ExpectedArrayOfScriptSignaturesForTaprootInput');
+    }
+
+    const controlBlocks = new Set();
+    const signedLeaves = new Set();
+
+    (leafScripts || []).forEach(leaf => {
+      const controlBlock = leaf.control_block;
+
+      if (!isHex(controlBlock) || !isControlBlockLength(controlBlock.length)) {
+        throw new Error('ExpectedControlBlockForTaprootLeafScript');
+      }
+
+      if (!isHex(leaf.script)) {
+        throw new Error('ExpectedHexScriptForTaprootLeafScript');
+      }
+
+      const leafKey = controlBlock.toLowerCase();
+
+      // A leaf script can only be given once for an input
+      if (controlBlocks.has(leafKey)) {
+        throw new Error('ExpectedUniqueTaprootLeafScriptsToUpdatePsbt');
+      }
+
+      controlBlocks.add(leafKey);
+
+      return;
+    });
+
+    (scriptSignatures || []).forEach(signature => {
+      if (!isHash(signature.leaf_hash)) {
+        throw new Error('ExpectedLeafHashForTaprootScriptSignature');
+      }
+
+      if (!isXOnlyKey(signature.public_key)) {
+        throw new Error('ExpectedXOnlyPublicKeyForTaprootScriptSignature');
+      }
+
+      if (!isHex(signature.signature)) {
+        throw new Error('ExpectedHexSignatureForTaprootScriptSignature');
+      }
+
+      const leafHash = signature.leaf_hash.toLowerCase();
+      const publicKey = signature.public_key.toLowerCase();
+
+      // A key can only have one signature for a leaf in an update
+      if (signedLeaves.has(`${publicKey}:${leafHash}`)) {
+        throw new Error('ExpectedUniqueScriptSignaturesToUpdatePsbt');
+      }
+
+      signedLeaves.add(`${publicKey}:${leafHash}`);
+
+      return;
+    });
 
     return;
   });

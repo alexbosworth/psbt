@@ -7,7 +7,9 @@ const {scriptAsScriptElements} = require('@alexbosworth/blockchain');
 const {bip32Path} = require('./../bip32');
 const {checkInputSighashTypes} = require('./../checks');
 const {checkUpdateArguments} = require('./../checks');
+const {compressedKeyByteLength} = require('./constants');
 const decodePsbt = require('./decode_psbt');
+const {encodeDerivations} = require('./../bip32');
 const encodePsbt = require('./encode_psbt');
 const {hash160} = require('./../spends');
 const {inputSighashType} = require('./../spends');
@@ -17,23 +19,33 @@ const {legacyTransactionComponents} = require('./../transactions');
 const {matchingDerivations} = require('./../spends');
 const mergePairs = require('./merge_pairs');
 const {paidScripts} = require('./../spends');
+const {preimageHash} = require('./../spends');
 const psbtSections = require('./psbt_sections');
 const sighashAsBuffer = require('./sighash_as_buffer');
+const {taprootCommitment} = require('./../utxos');
+const {taprootInputFields} = require('./../spends');
+const {taprootKeyOrigins} = require('./../spends');
+const {taprootOutputKey} = require('./../utxos');
 const {tokensByteLength} = require('./constants');
 const {transactionId} = require('./../transactions');
 const types = require('./types');
 const {witnessProgram} = require('./../utxos');
+const {witnessVersionZero} = require('./../utxos/constants');
+const {xOnlyKeyByteLength} = require('./constants');
 
+const {alloc} = Buffer;
 const asElements = script => scriptAsScriptElements({script}).elements || [];
 const bufferAsHex = buffer => buffer.toString('hex');
 const byPublicKey = (a, b) => a.public_key < b.public_key ? -1 : 1;
+const {concat} = Buffer;
 const encode = number => numberAsCompactInt({number}).encoded;
-const hexAsBuffer = hex => Buffer.from(hex, 'hex');
+const {from} = Buffer;
+const hexAsBuffer = hex => from(hex, 'hex');
 const {isBuffer} = Buffer;
-const key = (type, data) => Buffer.concat([Buffer.from(type, 'hex'), data]);
-const scriptOf = hex => hex === undefined ? hex : Buffer.from(hex, 'hex');
+const key = (type, data) => concat([from(type, 'hex'), data]);
+const preimageTypes = Object.keys(types.preimage_hash_functions);
+const scriptOf = hex => hex === undefined ? hex : from(hex, 'hex');
 const sha256 = data => createHash('sha256').update(data).digest();
-const versionZero = 0;
 
 /** Update a PSBT
 
@@ -43,6 +55,20 @@ const versionZero = 0;
   Scripts and derivations are matched to the output that each input spends and
   to each output. Derivations are only added for keys that the scripts check
   signatures with.
+
+  Taproot key origins are added for the internal key of a taproot input or
+  output, and for keys that its leaf scripts check signatures with, listing
+  those leaves. A derivation key that tweaks to the key of a taproot output
+  without a script tree is added as its internal key.
+
+  When the output being spent is known, taproot input fields are only added
+  for a taproot output, and an internal key, merkle root and leaf scripts
+  must commit to its output key. Leaf scripts must be in the script tree of
+  the internal key and merkle root, and give the internal key and merkle root
+  of their control blocks when these are not otherwise known.
+
+  A preimage is added to its input keyed by its hash, made with its hash
+  function: hash160, hash256, ripemd160 or sha256.
 
   A supplied funding transaction is added as the witness UTXO of a witness
   output, and as the full transaction of a legacy or version 0 witness output,
@@ -67,6 +93,11 @@ const versionZero = 0;
       [path]: <BIP 32 Derivation Path String>
       public_key: <Public Key Hex String>
     }]
+    [preimages]: [{
+      hash_function: <Hash Function Name String>
+      preimage: <Preimage Hex String>
+      vin: <Input Index Number>
+    }]
     psbt: <BIP 174 Encoded PSBT String>
     [redeem_scripts]: [<Hex Encoded Redeem Script String>]
     [sighashes]: [{
@@ -81,7 +112,18 @@ const versionZero = 0;
       vin: <Signature Input Index Number>
     }]
     [taproot_inputs]: [{
+      [internal_key]: <Taproot Internal X Only Public Key Hex String>
       [key_spend_sig]: <Taproot Key Spend Signature Hex String>
+      [leaf_scripts]: [{
+        control_block: <Taproot Control Block Hex String>
+        script: <Taproot Leaf Script Hex String>
+      }]
+      [root_hash]: <Taproot Merkle Root Hash Hex String>
+      [script_signatures]: [{
+        leaf_hash: <Taproot Leaf Hash Hex String>
+        public_key: <Leaf Script X Only Public Key Hex String>
+        signature: <Taproot Script Spend Signature Hex String>
+      }]
       vin: <Input Index Number>
     }]
     [transactions]: [<Hex Encoded Transaction String>]
@@ -105,11 +147,13 @@ module.exports = args => {
   const derivations = new Map();
   const fundings = new Map();
   const globalAttributes = [];
+  const keySpendKeys = new Map();
   const knownFundings = new Map();
   const pairs = [];
   const pushed = new Map();
   const redeems = new Map();
   const sighashes = new Map();
+  const taprootDerivations = new Map();
   const taprootInputs = new Map();
   const witnesses = new Map();
 
@@ -170,6 +214,22 @@ module.exports = args => {
     derivations.set(derivation.public_key, derivation);
     derivations.set(bufferAsHex(hash160({data: publicKey})), derivation);
 
+    const isCompressed = publicKey.length === compressedKeyByteLength;
+    const isXOnly = publicKey.length === xOnlyKeyByteLength;
+
+    // A taproot key is the x coordinate of a compressed public key
+    if (!isCompressed && !isXOnly) {
+      return;
+    }
+
+    const xOnlyKey = bufferAsHex(isXOnly ? publicKey : publicKey.subarray(1));
+
+    taprootDerivations.set(xOnlyKey, {
+      fingerprint: n.fingerprint,
+      path: n.path,
+      public_key: xOnlyKey,
+    });
+
     return;
   });
 
@@ -221,8 +281,10 @@ module.exports = args => {
     return witnesses.set(bufferAsHex(sha256(script)), script);
   });
 
-  // Derivations and scripts are matched to the outputs that inputs spend
-  const isMatching = !!derivations.size || !!redeems.size || !!witnesses.size;
+  const hasScripts = !!redeems.size || !!witnesses.size;
+
+  // Derivations, scripts and taproot fields are matched to spent outputs
+  const isMatching = !!derivations.size || hasScripts || !!taprootInputs.size;
 
   // Full funding transactions already in the PSBT are parsed once each
   decoded.inputs.forEach((input, vin) => {
@@ -275,6 +337,15 @@ module.exports = args => {
 
     const script = hexAsBuffer(spent.script);
 
+    const {output_key} = taprootOutputKey({script: spent.script});
+
+    // Taproot input fields are only for an input that spends a taproot output
+    if (!output_key && taprootInputs.has(vin)) {
+      throw new Error('ExpectedSpentTaprootOutputForTaprootInput');
+    }
+
+    update.output_key = output_key;
+
     // Scripts are matched only to the output that the input spends
     const {redeem, witness} = paidScripts({
       pushed,
@@ -313,17 +384,44 @@ module.exports = args => {
     }
 
     // Signers check the amount of a version 0 witness output by its funding
-    if (!isWitness || version === versionZero) {
+    if (!isWitness || version === witnessVersionZero) {
       update.non_witness_utxo = supplied.transaction;
     }
 
     return update;
   });
 
+  const outputKeys = tx.outputs.map(({script}) => taprootOutputKey({script}));
+
+  const isPayingTaproot = !!outputKeys.find(n => !!n.output_key);
+  const isSpendingTaproot = !!updates.find(n => !!n.output_key);
+
+  // Derivation keys are tweaked once to find the internal keys of key spends
+  if (isPayingTaproot || isSpendingTaproot) {
+    taprootDerivations.forEach(({public_key}) => {
+      const {output_key} = taprootCommitment({internal_key: public_key});
+
+      // Exit early when the derivation key is not a point on the curve
+      if (!output_key) {
+        return;
+      }
+
+      return keySpendKeys.set(output_key, public_key);
+    });
+  }
+
   // Encode inputs into key value pairs
   const inputSections = updates.map((update, vin) => {
-    const taprootInput = taprootInputs.get(vin);
+    const taprootInput = taprootInputs.get(vin) || {};
     const values = [];
+
+    const taproot = taprootInputFields({
+      derivations: taprootDerivations,
+      input: decoded.inputs[vin],
+      key_spend_keys: keySpendKeys,
+      output_key: update.output_key,
+      supplied: taprootInput,
+    });
 
     // Legacy UTXO being spent by this input
     if (!!update.non_witness_utxo) {
@@ -337,13 +435,13 @@ module.exports = args => {
     if (!!update.witness_utxo) {
       const script = hexAsBuffer(update.witness_utxo.script_pub);
 
-      const tokens = Buffer.alloc(tokensByteLength);
+      const tokens = alloc(tokensByteLength);
 
       tokens.writeBigUInt64LE(BigInt(update.witness_utxo.tokens));
 
       values.push({
         type: hexAsBuffer(types.input.witness_utxo),
-        value: Buffer.concat([tokens, encode(script.length), script]),
+        value: concat([tokens, encode(script.length), script]),
       });
     }
 
@@ -356,12 +454,37 @@ module.exports = args => {
     });
 
     // A new taproot key spend signature replaces an existing one
-    if (!!taprootInput && !!taprootInput.key_spend_sig) {
+    if (!!taprootInput.key_spend_sig) {
       values.push({
         type: hexAsBuffer(types.input.tap_key_sig),
         value: hexAsBuffer(taprootInput.key_spend_sig),
       });
     }
+
+    const preimages = (args.preimages || []).filter(n => n.vin === vin);
+
+    // A hash preimage is keyed by its hash, made with its hash function
+    preimages.forEach(n => {
+      const preimage = hexAsBuffer(n.preimage);
+
+      const type = preimageTypes.find(code => {
+        return types.preimage_hash_functions[code] === n.hash_function;
+      });
+
+      const {hash} = preimageHash({preimage, type});
+
+      return values.push({type: key(type, hash), value: preimage});
+    });
+
+    // Script signatures are keyed by their leaf key and the hash of the leaf
+    (taprootInput.script_signatures || []).forEach(n => {
+      const leafKey = hexAsBuffer(n.public_key + n.leaf_hash);
+
+      return values.push({
+        type: key(types.input.tap_script_sig, leafKey),
+        value: hexAsBuffer(n.signature),
+      });
+    });
 
     // Sighash type supplied for this input
     if (update.sighash_type !== undefined) {
@@ -388,12 +511,50 @@ module.exports = args => {
     }
 
     // Bip 32 derivations for this input, in order of public key
-    (update.bip32_derivations || []).sort(byPublicKey).forEach(n => {
+    (update.bip32_derivations || []).toSorted(byPublicKey).forEach(n => {
       const path = bip32Path({path: n.path});
 
       return values.push({
         type: key(types.input.bip32_derivation, hexAsBuffer(n.public_key)),
-        value: Buffer.concat([hexAsBuffer(n.fingerprint), path]),
+        value: concat([hexAsBuffer(n.fingerprint), path]),
+      });
+    });
+
+    // Internal key of the taproot output that this input spends
+    if (!!taproot.internal_key) {
+      values.push({
+        type: hexAsBuffer(types.input.tap_internal_key),
+        value: hexAsBuffer(taproot.internal_key),
+      });
+    }
+
+    // Merkle root of the script tree of the taproot output being spent
+    if (!!taproot.root_hash) {
+      values.push({
+        type: hexAsBuffer(types.input.tap_merkle_root),
+        value: hexAsBuffer(taproot.root_hash),
+      });
+    }
+
+    // Leaf scripts are keyed by control block, with the leaf version last
+    taproot.leaf_scripts.forEach(({control_block, script, version}) => {
+      const leafVersion = from([version]);
+
+      return values.push({
+        type: key(types.input.tap_leaf_script, hexAsBuffer(control_block)),
+        value: concat([hexAsBuffer(script), leafVersion]),
+      });
+    });
+
+    const {taproot: inputOrigins} = encodeDerivations({
+      bip32_derivations: taproot.derivations.toSorted(byPublicKey),
+    });
+
+    // Taproot key origins for this input, in order of public key
+    inputOrigins.forEach(n => {
+      return values.push({
+        type: key(types.input.tap_bip32_derivation, hexAsBuffer(n.key)),
+        value: hexAsBuffer(n.value),
       });
     });
 
@@ -482,12 +643,49 @@ module.exports = args => {
       scripts: [script, redeem, witness].filter(n => !!n),
     });
 
-    found.sort(byPublicKey).forEach(n => {
+    found.toSorted(byPublicKey).forEach(n => {
       const path = bip32Path({path: n.path});
 
       return values.push({
         type: key(types.output.bip32_derivation, hexAsBuffer(n.public_key)),
-        value: Buffer.concat([hexAsBuffer(n.fingerprint), path]),
+        value: concat([hexAsBuffer(n.fingerprint), path]),
+      });
+    });
+
+    const {output_key} = outputKeys[vout];
+    const hasInternalKey = !!records.taproot_internal_key;
+    const hasTree = !!records.taproot_script_tree;
+
+    // A taproot output without a script tree commits only to its internal key
+    const isKeySpend = !!output_key && !hasInternalKey && !hasTree;
+
+    const foundKey = isKeySpend ? keySpendKeys.get(output_key) : undefined;
+
+    // The internal key of a key spend output is found by its output key
+    if (!!foundKey) {
+      values.push({
+        type: hexAsBuffer(types.output.tap_internal_key),
+        value: hexAsBuffer(foundKey),
+      });
+    }
+
+    // Key origins are for the internal key and the keys that leaves check
+    const {derivations: origins} = taprootKeyOrigins({
+      derivations: taprootDerivations,
+      existing: records.bip32_derivations || [],
+      internal_key: records.taproot_internal_key || foundKey,
+      leaves: records.taproot_script_tree || [],
+    });
+
+    const {taproot: outputOrigins} = encodeDerivations({
+      bip32_derivations: origins.toSorted(byPublicKey),
+    });
+
+    // Taproot key origins for this output, in order of public key
+    outputOrigins.forEach(n => {
+      return values.push({
+        type: key(types.output.tap_bip32_derivation, hexAsBuffer(n.key)),
+        value: hexAsBuffer(n.value),
       });
     });
 

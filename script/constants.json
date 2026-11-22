@@ -1,0 +1,25 @@
+{
+  "disabledOpcodes": [
+    126, 127, 128, 129, 131, 132, 133, 134, 141, 142, 149, 150, 151, 152, 153
+  ],
+  "hashLockSizes": {
+    "hash160": 20,
+    "hash256": 32,
+    "ripemd160": 20,
+    "sha256": 32
+  },
+  "hashLockPushesCount": 2,
+  "maxMultiKeysCount": 999,
+  "maxOpcodesCount": 201,
+  "maxScriptByteLength": 10000,
+  "maxStackElementByteLength": 520,
+  "maxStackElementsCount": 1000,
+  "opCheckSigAdd": 186,
+  "opSuccessCodes": [
+    80, 98, 126, 127, 128, 129, 131, 132, 133, 134, 137, 138, 141, 142, 149,
+    150, 151, 152, 153
+  ],
+  "opSuccessRangeEnd": 254,
+  "opSuccessRangeStart": 187,
+  "preimageByteLength": 32
+}

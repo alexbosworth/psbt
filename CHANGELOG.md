@@ -1,5 +1,41 @@
 # Versions
 
+## 8.0.0
+
+- `signPsbt` and `finalizePsbt` handle taproot leaf scripts that are
+    miniscripts of keys, k of n keys, timelocks and hashlocks
+- `updatePsbt` adds taproot internal keys, leaf scripts, script signatures,
+    key origins and hash preimages
+- `transactionAsPsbt` converts taproot key spends and leaf script spends,
+    keeping hashlock preimages, and multisig spends that not every key
+    signed
+- `decodePsbt` checks MuSig2 fields, and returns them and hash preimages
+    decoded
+- `signPsbt` makes ECDSA signatures with a low R value, as Bitcoin Core does
+- `signPsbt` makes taproot signatures with auxiliary randomness
+
+### Breaking Changes
+
+- `extractTransaction` checks the fee when every input has a UTXO: outputs
+    can't spend more than the inputs, and the fee rate can't be over
+    `max_fee_tokens_per_vbyte`, 25,000 by default. Passing a maximum fee rate
+    needs every input's UTXO, and the full previous transaction of each input
+    unless a taproot signature commits to every input's amount
+- `extractTransaction` and `finalizePsbt` reject final scripts that don't
+    validly spend their output, when the output is known and is a kind that
+    `finalizePsbt` supports, and scriptSigs that can never be valid
+- `signPsbt` checks the fee like `extractTransaction`, with the size of the
+    unsigned transaction, and returns no signatures when the check fails
+- `signPsbt` only signs a sighash type other than ALL or the taproot default
+    when it's in `allowed_sighash_types`
+- `decodePsbt` rejects key types and lengths above Bitcoin Core's limits,
+    and malformed MuSig2 fields. MuSig2 fields and hash preimages are no
+    longer unrecognized attributes
+- `updatePsbt` rejects taproot fields for an input that spends a known
+    output that is not taproot, and taproot fields that don't commit to the
+    output being spent
+- `finalizePsbt` rejects an invalid multisig signature instead of skipping it
+
 ## 7.0.1
 
 - Methods no longer take an `ecp` object

@@ -1,18 +1,18 @@
 const {numberAsCompactInt} = require('@alexbosworth/blockchain');
 
 const hash256 = require('./hash256');
+const {sigHashAnyoneCanPay} = require('./../psbts/constants');
+const {sigHashNone} = require('./../psbts/constants');
+const {sigHashOutputTypeMask} = require('./../psbts/constants');
+const {sigHashSingle} = require('./../psbts/constants');
 const {uint32AsBuffer} = require('./../transactions');
 
-const anyoneCanPayFlag = 0x80;
 const blankOutput = Buffer.from('ffffffffffffffff00', 'hex');
 const emptyScript = Buffer.alloc(1);
 const encode = number => numberAsCompactInt({number}).encoded;
 const hexAsBuffer = hex => Buffer.from(hex, 'hex');
 const noOutputs = 0;
 const oneHash = Buffer.from('01'.padEnd(64, '0'), 'hex');
-const outputTypeMask = 0x1f;
-const sigHashNone = 2;
-const sigHashSingle = 3;
 const singleInput = 1;
 const zeroSequence = Buffer.alloc(4);
 
@@ -43,10 +43,10 @@ const zeroSequence = Buffer.alloc(4);
 */
 module.exports = ({parts, script, sighash, vin}) => {
   const inputs = [];
-  const outputType = sighash & outputTypeMask;
+  const outputType = sighash & sigHashOutputTypeMask;
   const scriptCode = hexAsBuffer(script);
 
-  const isAnyoneCanPay = !!(sighash & anyoneCanPayFlag);
+  const isAnyoneCanPay = !!(sighash & sigHashAnyoneCanPay);
   const isNone = outputType === sigHashNone;
   const isSingle = outputType === sigHashSingle;
 

@@ -5,17 +5,23 @@ const {isP2shScript} = require('./../utxos');
 const {isWitnessProgram} = require('./../utxos');
 const {p2pkhHashByteLength} = require('./../utxos/constants');
 const {p2wshHashByteLength} = require('./../utxos/constants');
+const signedTaprootSpend = require('./signed_taproot_spend');
 const stackSignatures = require('./stack_signatures');
+const {taprootWitnessVersion} = require('./../utxos/constants');
 const {witnessProgram} = require('./../utxos');
+const {witnessVersionZero} = require('./../utxos/constants');
+const {xOnlyKeyByteLength} = require('./../psbts/constants');
 
 const asElements = script => scriptAsScriptElements({script}).elements || [];
 const bufferAsHex = buffer => buffer.toString('hex');
 const elementsBeforeScript = elements => elements.slice(0, -1);
 const hexAsBuffer = hex => Buffer.from(hex, 'hex');
 const {isBuffer} = Buffer;
-const versionZero = 0;
 
 /** Find the signatures and scripts of a signed input from the output it spends
+
+  Signatures of a multisig that not every key signed are unmatched, because
+  only checking them against the transaction shows which keys made them.
 
   {
     script: <Input ScriptSig Hex String>
@@ -28,12 +34,28 @@ const versionZero = 0;
 
   @returns
   {
+    [key_spend_sig]: <Taproot Key Spend Signature Hex String>
+    [leaf_scripts]: [{
+      control_block: <Taproot Control Block Hex String>
+      script: <Leaf Script Hex String>
+    }]
+    [preimages]: [{
+      hash: <Hashlock Hash Hex String>
+      hash_function: <Hashlock Hash Function Name String>
+      preimage: <Preimage Hex String>
+    }]
     [redeem_script]: <Redeem Script Hex String>
+    [script_signatures]: [{
+      leaf_hash: <Taproot Leaf Hash Hex String>
+      public_key: <Leaf Script X Only Public Key Hex String>
+      signature: <Taproot Script Spend Signature Hex String>
+    }]
     signatures: [{
       hash_type: <Signature Hash Type Number>
       public_key: <Public Key Hex String>
       signature: <Signature Hex String>
     }]
+    [unmatched_signatures]: [<Multisig Signature Hex String>]
     [witness_script]: <Witness Script Hex String>
   }
 */
@@ -53,12 +75,16 @@ module.exports = ({script, spent, witness}) => {
 
   // A legacy P2SH spend has the elements that satisfy its redeem script first
   if (isP2sh && !isWitnessProgram({script: redeem})) {
-    const {signatures} = stackSignatures({
+    const {signatures, unmatched} = stackSignatures({
       script: bufferAsHex(redeem),
       stack: elementsBeforeScript(elements),
     });
 
-    return {signatures, redeem_script: bufferAsHex(redeem)};
+    return {
+      signatures,
+      redeem_script: bufferAsHex(redeem),
+      unmatched_signatures: unmatched,
+    };
   }
 
   // A witness program is the output script or the redeem script nesting it
@@ -68,15 +94,25 @@ module.exports = ({script, spent, witness}) => {
 
   // Exit early when a legacy output is satisfied by the scriptSig elements
   if (!program) {
-    const {signatures} = stackSignatures({script: spent, stack: elements});
+    const {signatures, unmatched} = stackSignatures({
+      script: spent,
+      stack: elements,
+    });
 
-    return {signatures};
+    return {signatures, unmatched_signatures: unmatched};
   }
 
   const redeemScript = isP2sh ? bufferAsHex(redeem) : undefined;
 
-  // Only version 0 witness spends carry signatures for public keys
-  if (version !== versionZero) {
+  const isVersionOne = version === taprootWitnessVersion;
+
+  // A taproot output is spent with a key spend or with a leaf script
+  if (!isP2sh && isVersionOne && program.length === xOnlyKeyByteLength) {
+    return {...signedTaprootSpend({stack}), signatures: []};
+  }
+
+  // Other witness versions are not spent with signatures for public keys
+  if (version !== witnessVersionZero) {
     throw new Error('UnsupportedTransactionSpendType');
   }
 
@@ -86,7 +122,6 @@ module.exports = ({script, spent, witness}) => {
 
     const {signatures} = stackSignatures({
       stack,
-      is_witness: true,
       script: bufferAsHex(keyHashScript),
     });
 
@@ -100,8 +135,7 @@ module.exports = ({script, spent, witness}) => {
 
   const witnessScript = bufferAsHex(stack.at(-1));
 
-  const {signatures} = stackSignatures({
-    is_witness: true,
+  const {signatures, unmatched} = stackSignatures({
     script: witnessScript,
     stack: elementsBeforeScript(stack),
   });
@@ -109,6 +143,7 @@ module.exports = ({script, spent, witness}) => {
   return {
     signatures,
     redeem_script: redeemScript,
+    unmatched_signatures: unmatched,
     witness_script: witnessScript,
   };
 };

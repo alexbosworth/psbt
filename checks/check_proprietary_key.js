@@ -1,3 +1,4 @@
+const {maxCompactSize} = require('./../psbts/constants');
 const {readCompactSize} = require('./../transactions');
 
 /** Check the standard header of a proprietary key
@@ -9,6 +10,7 @@ const {readCompactSize} = require('./../transactions');
   @throws
   <ExpectedIdentifierInProprietaryKey Error>
   <ExpectedSubtypeInProprietaryKey Error>
+  <ExpectedProprietaryKeySubtypeWithinSizeLimit Error>
 */
 module.exports = ({key}) => {
   const type = readCompactSize({encoded: key});
@@ -28,11 +30,21 @@ module.exports = ({key}) => {
     throw new Error('ExpectedIdentifierInProprietaryKey');
   }
 
+  let subtype;
+
   // The subtype is a compact size number after the identifier
   try {
-    readCompactSize({encoded: key, start: start + Number(identifier.number)});
+    subtype = readCompactSize({
+      encoded: key,
+      start: start + Number(identifier.number),
+    });
   } catch (err) {
     throw new Error('ExpectedSubtypeInProprietaryKey');
+  }
+
+  // Bitcoin Core rejects subtypes above 0x02000000
+  if (subtype.number > maxCompactSize) {
+    throw new Error('ExpectedProprietaryKeySubtypeWithinSizeLimit');
   }
 
   return;

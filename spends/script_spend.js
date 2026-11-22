@@ -4,10 +4,10 @@ const {isWitnessProgram} = require('./../utxos');
 const {p2pkhHashByteLength} = require('./../utxos/constants');
 const {p2wshHashByteLength} = require('./../utxos/constants');
 const {witnessProgram} = require('./../utxos');
+const {witnessVersionZero} = require('./../utxos/constants');
 
 const bufferAsHex = buffer => buffer.toString('hex');
 const hexAsBuffer = hex => Buffer.from(hex, 'hex');
-const versionZero = 0;
 
 /** Determine how a script that an input spends is signed
 
@@ -33,7 +33,7 @@ module.exports = ({script, witness}) => {
   const {program, version} = witnessProgram({script: spent});
 
   // Only version 0 witness programs are signed with ECDSA signatures
-  if (version !== versionZero) {
+  if (version !== witnessVersionZero) {
     return {};
   }
 

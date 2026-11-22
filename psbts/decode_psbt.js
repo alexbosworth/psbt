@@ -7,6 +7,7 @@ const {scriptAsScriptElements} = require('@alexbosworth/blockchain');
 
 const {bip32Derivation} = require('./../bip32');
 const {checkGlobalXpub} = require('./../checks');
+const {checkMusig2Field} = require('./../checks');
 const {checkNonWitnessUtxo} = require('./../utxos');
 const {checkOutputScripts} = require('./../checks');
 const {checkPreimage} = require('./../checks');
@@ -18,6 +19,8 @@ const {hash160} = require('./../spends');
 const {isLeafVersion} = require('./../checks');
 const {keyCodeByteLength} = require('./constants');
 const {legacyTransactionComponents} = require('./../transactions');
+const {maxCompactSize} = require('./constants');
+const musig2Entry = require('./musig2_entry');
 const {parseTaprootTree} = require('./../checks');
 const {parseWitnessElements} = require('./../transactions');
 const {readCompactSize} = require('./../transactions');
@@ -30,6 +33,7 @@ const {tokensAsNumber} = require('./../transactions');
 const {tokensByteLength} = require('./constants');
 const {transactionId} = require('./../transactions');
 const types = require('./types');
+const {xOnlyKeyByteLength} = require('./constants');
 
 const asElements = script => scriptAsScriptElements({script}).elements;
 const bufferAsHex = buffer => buffer.toString('hex');
@@ -46,14 +50,18 @@ const scriptForLeafScript = value => value.subarray(0, value.length - 1);
 const sha256 = n => createHash('sha256').update(n).digest();
 const supportedVersion = 0;
 const tapScriptSigKeyTypeLength = 65;
-const tapScriptSigEnd = 33;
 const valueAsSchnorrSig = n => n.subarray(0, 64);
 const valueAsSigHash = n => n.length === 64 ? 0 : n.readUInt8(64);
 const versionByteLength = 4;
 const versionForLeafScript = value => value.subarray(-1).readUInt8();
-const xOnlyPublicKeyByteLength = 32;
+const xOnlyKeyEnd = keyCodeByteLength + xOnlyKeyByteLength;
 
 /** Decode a BIP 174 encoded PSBT
+
+  Public keys are returned exactly as they are encoded in the PSBT. The PSBT
+  version, global extended public keys and proprietary fields are checked and
+  returned as unrecognized attributes. Hash preimages and MuSig2 fields are
+  checked and returned with their keys and values.
 
   A final script witness is returned as its length prefixed elements, without
   the count of elements that comes before them in the PSBT.
@@ -71,25 +79,46 @@ const xOnlyPublicKeyByteLength = 32;
       [bip32_derivations]: [{
         fingerprint: <Public Key Fingerprint Hex String>
         [leaf_hashes]: [<Taproot Leaf Hash Hex String>]
-        [path]: <BIP 32 Child / Hardened Child / Index Derivation Path String>
+        [path]: <BIP 32 Child/HardenedChild/Index Derivation Path String>
         public_key: <Public Key Hex String>
       }]
       [final_scriptsig]: <Final ScriptSig Hex String>
       [final_scriptwitness]: <Witness Elements Without Count Hex String>
+      [musig2_partial_signatures]: [{
+        aggregate_key: <Aggregate Public Key Hex String>
+        [leaf_hash]: <Taproot Leaf Hash Hex String>
+        partial_signature: <Partial Signature Hex String>
+        participant_key: <Participant Public Key Hex String>
+      }]
+      [musig2_participants]: [{
+        aggregate_key: <Aggregate Public Key Hex String>
+        participant_keys: [<Participant Public Key Hex String>]
+      }]
+      [musig2_public_nonces]: [{
+        aggregate_key: <Aggregate Public Key Hex String>
+        [leaf_hash]: <Taproot Leaf Hash Hex String>
+        participant_key: <Participant Public Key Hex String>
+        public_nonce: <Public Nonce Hex String>
+      }]
       [non_witness_utxo]: <Non-Witness Hex Encoded Transaction String>
       [partial_sig]: [{
         hash_type: <Signature Hash Type Number>
         public_key: <Public Key Hex String>
         signature: <Signature Hex String>
       }]
+      [preimages]: [{
+        hash: <Hash Hex String>
+        hash_function: <Hash Function Name String>
+        preimage: <Preimage Hex String>
+      }]
       [redeem_script]: <Hex Encoded Redeem Script String>
       [sighash_type]: <Sighash Type Number>
-      [taproot_control_block]: <Taproot Script Spend Control Block Hex String>
+      [taproot_control_block]: <Taproot Control Block Hex String>
       [taproot_leaf_hash]: <Taproot Leaf Hash Hex String>
       [taproot_leaf_public_key]: <Leaf Script X Only Public Key Hex String>
       [taproot_leaf_script]: <Taproot Leaf Spend Script Hex String>
       [taproot_leaf_scripts]: [{
-        control_block: <Taproot Script Spend Control Block Hex String>
+        control_block: <Taproot Control Block Hex String>
         script: <Taproot Leaf Spend Script Hex String>
         version: <Taproot Leaf Spend Script Version Number>
       }]
@@ -127,6 +156,10 @@ const xOnlyPublicKeyByteLength = 32;
         [leaf_hashes]: [<Taproot Leaf Hash Hex String>]
         [path]: <BIP 32 Child/HardenedChild/Index Derivation Path String>
         public_key: <Public Key Hex String>
+      }]
+      [musig2_participants]: [{
+        aggregate_key: <Aggregate Public Key Hex String>
+        participant_keys: [<Participant Public Key Hex String>]
       }]
       [redeem_script]: <Hex Encoded Redeem Script>
       [taproot_internal_key]: <X Only Taproot Internal Public Key Hex String>
@@ -204,6 +237,11 @@ module.exports = ({psbt}) => {
 
   const readCompactVarInt = () => {
     const n = compactIntAsNumber({encoded: buffer, start: offset});
+
+    // Bitcoin Core rejects key and value lengths above 0x02000000 bytes
+    if (n.number > maxCompactSize) {
+      throw new Error('ExpectedPsbtKeyOrValueWithinSizeLimit');
+    }
 
     offset += n.bytes;
 
@@ -362,6 +400,11 @@ module.exports = ({psbt}) => {
       throw new Error('InvalidPsbtKeyTypeEncoding');
     }
 
+    // Bitcoin Core rejects key types above 0x02000000
+    if (keyTypeNumber.number > maxCompactSize) {
+      throw new Error('ExpectedPsbtKeyTypeWithinSizeLimit');
+    }
+
     const keyTypeByteLength = keyTypeNumber.bytes;
 
     // The key code defines what "type" a key/pair is
@@ -419,7 +462,7 @@ module.exports = ({psbt}) => {
 
         inputs.forEach(n => {
           if (!!n.script.length) {
-            throw new Error('ExpectedEmptyScriptSigs')
+            throw new Error('ExpectedEmptyScriptSigs');
           }
 
           // A transaction can only spend an outpoint once
@@ -429,7 +472,7 @@ module.exports = ({psbt}) => {
 
           outpoints.add(`${n.id}:${n.vout}`);
 
-          foundInputs.push(n);
+          return foundInputs.push(n);
         });
 
         outputs.forEach(n => foundOutputs.push(n));
@@ -672,7 +715,7 @@ module.exports = ({psbt}) => {
           throw new Error('InvalidTapInternalKeyTypeKey');
         }
 
-        if (value.length !== xOnlyPublicKeyByteLength) {
+        if (value.length !== xOnlyKeyByteLength) {
           throw new Error('ExpectedXOnlyPublicKeyForTapInternalKey');
         }
 
@@ -761,8 +804,8 @@ module.exports = ({psbt}) => {
           throw new Error('UnexpectedSigHashTypeForTaprootScriptSignature');
         }
 
-        const publicKey = keyType.subarray(keyCodeByteLength, tapScriptSigEnd);
-        const leafHash = keyType.subarray(tapScriptSigEnd);
+        const publicKey = keyType.subarray(keyCodeByteLength, xOnlyKeyEnd);
+        const leafHash = keyType.subarray(xOnlyKeyEnd);
 
         input.taproot_leaf_hash = bufferAsHex(leafHash);
         input.taproot_leaf_public_key = bufferAsHex(publicKey);
@@ -834,16 +877,39 @@ module.exports = ({psbt}) => {
 
         // A hash preimage must hash to the hash in its key
         if (!!types.preimages[keyTypeCode]) {
-          checkPreimage({
-            hash: keyType.subarray(keyTypeByteLength),
-            preimage: value,
-            type: keyTypeCode,
+          const hash = keyType.subarray(keyTypeByteLength);
+
+          checkPreimage({hash, preimage: value, type: keyTypeCode});
+
+          input.preimages = input.preimages || [];
+
+          input.preimages.push({
+            hash: bufferAsHex(hash),
+            hash_function: types.preimage_hash_functions[keyTypeCode],
+            preimage: bufferAsHex(value),
           });
+          break;
         }
 
         // A proprietary key starts with its identifier and subtype
         if (keyTypeCode === types.input.proprietary) {
           checkProprietaryKey({key: keyType});
+        }
+
+        const musig2Field = types.musig2.input[keyTypeCode];
+
+        // A MuSig2 field has valid public keys and a value of the right size
+        if (!!musig2Field) {
+          const data = keyType.subarray(keyTypeByteLength);
+
+          checkMusig2Field({data, value, type: musig2Field});
+
+          const {entry, field} = musig2Entry({data, value, type: musig2Field});
+
+          input[field] = input[field] || [];
+
+          input[field].push(entry);
+          break;
         }
 
         input.unrecognized_attributes = input.unrecognized_attributes || [];
@@ -929,7 +995,7 @@ module.exports = ({psbt}) => {
         }
 
         // Make sure that the value looks like an x-only public key
-        if (value.length !== xOnlyPublicKeyByteLength) {
+        if (value.length !== xOnlyKeyByteLength) {
           throw new Error('InvalidOutputXOnlyPublicKeyForTapInternalKey');
         }
 
@@ -971,6 +1037,22 @@ module.exports = ({psbt}) => {
         // A proprietary key starts with its identifier and subtype
         if (keyTypeCode === types.output.proprietary) {
           checkProprietaryKey({key: keyType});
+        }
+
+        const musig2Field = types.musig2.output[keyTypeCode];
+
+        // A MuSig2 field has valid public keys and a value of the right size
+        if (!!musig2Field) {
+          const data = keyType.subarray(keyTypeByteLength);
+
+          checkMusig2Field({data, value, type: musig2Field});
+
+          const {entry, field} = musig2Entry({data, value, type: musig2Field});
+
+          output[field] = output[field] || [];
+
+          output[field].push(entry);
+          break;
         }
 
         output.unrecognized_attributes = output.unrecognized_attributes || [];

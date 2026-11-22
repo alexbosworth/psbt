@@ -1,9 +1,9 @@
+const {taprootWitnessVersion} = require('./constants');
 const witnessProgram = require('./witness_program');
+const {xOnlyKeyByteLength} = require('./../psbts/constants');
 
 const bufferAsHex = buffer => buffer.toString('hex');
 const hexAsBuffer = hex => Buffer.from(hex, 'hex');
-const taprootKeyByteLength = 32;
-const taprootVersion = 1;
 
 /** Get the output key of a taproot output script
 
@@ -26,8 +26,10 @@ module.exports = ({script}) => {
 
   const {program, version} = witnessProgram({script: hexAsBuffer(script)});
 
+  const isTaprootVersion = version === taprootWitnessVersion;
+
   // Exit early when the script is not a taproot output script
-  if (version !== taprootVersion || program.length !== taprootKeyByteLength) {
+  if (!isTaprootVersion || program.length !== xOnlyKeyByteLength) {
     return {};
   }
 

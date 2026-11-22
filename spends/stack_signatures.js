@@ -3,23 +3,22 @@ const {scriptTemplate} = require('./../script');
 
 const bufferAsHex = buffer => buffer.toString('hex');
 const {isBuffer} = Buffer;
+const isEmptyElement = n => !isBuffer(n) || !n.length;
 
 /** Find the signatures in the stack elements that satisfy a script
 
-  The script pays to a public key, to a public key hash, or to a multisig
-  where every key signs
+  The script pays to a public key, to a public key hash, or to a multisig.
+  When not every key of a multisig signs, its signatures are returned as
+  unmatched, since checking them is what shows which keys they are for.
 
   {
-    [is_witness]: <Stack Is a Witness Stack Bool>
     script: <Script Hex String>
     stack: [<Stack Element Buffer Object or Op Code Number>]
   }
 
   @throws
-  <PartialKeySigningNotSupported Error>
   <UnexpectedDifferentSignaturesForRepeatedKey Error>
   <UnsupportedTransactionSpendType Error>
-  <WitnessThresholdMultisigNotSupported Error>
 
   @returns
   {
@@ -28,9 +27,10 @@ const {isBuffer} = Buffer;
       public_key: <Public Key Hex String>
       signature: <Signature Hex String>
     }]
+    [unmatched]: [<Multisig Signature Hex String>]
   }
 */
-module.exports = ({is_witness, script, stack}) => {
+module.exports = ({script, stack}) => {
   const signatures = new Map();
   const template = scriptTemplate({script});
 
@@ -90,19 +90,23 @@ module.exports = ({is_witness, script, stack}) => {
     throw new Error('UnsupportedTransactionSpendType');
   }
 
-  const isThreshold = template.required !== template.keys.length;
-
-  // Signatures are only known to be for keys when every key signs
-  if (isThreshold && !!is_witness) {
-    throw new Error('WitnessThresholdMultisigNotSupported');
-  }
-
-  if (isThreshold) {
-    throw new Error('PartialKeySigningNotSupported');
-  }
-
   // The first element is the extra element that CHECKMULTISIG takes
   const [, ...multisigSignatures] = stack;
+
+  const isThreshold = template.required !== template.keys.length;
+
+  // Signatures of a threshold multisig are matched to keys by checking them
+  if (isThreshold) {
+    const hasEmptySignature = !!multisigSignatures.find(isEmptyElement);
+    const isRequired = multisigSignatures.length === template.required;
+
+    // Exit early when the stack is not the required count of signatures
+    if (hasEmptySignature || !isRequired) {
+      throw new Error('UnsupportedTransactionSpendType');
+    }
+
+    return {signatures: [], unmatched: multisigSignatures.map(bufferAsHex)};
+  }
 
   template.keys.forEach((key, i) => addSignature(key, multisigSignatures[i]));
 

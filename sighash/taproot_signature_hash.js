@@ -2,21 +2,27 @@ const {createHash} = require('node:crypto');
 
 const {numberAsCompactInt} = require('@alexbosworth/blockchain');
 
+const {sigHashAnyoneCanPay} = require('./../psbts/constants');
+const {sigHashNone} = require('./../psbts/constants');
+const {sigHashSingle} = require('./../psbts/constants');
+const {tapSigHashOutputTypeMask} = require('./../psbts/constants');
 const {tokensAsBuffer} = require('./../transactions');
 const {uint32AsBuffer} = require('./../transactions');
 
-const anyoneCanPayFlag = 0x80;
 const encode = number => numberAsCompactInt({number}).encoded;
 const epoch = Buffer.alloc(1);
 const hexAsBuffer = hex => Buffer.from(hex, 'hex');
 const keySpendType = Buffer.alloc(1);
-const outputTypeMask = 3;
+const keyVersion = Buffer.alloc(1);
+const noCodeSeparator = Buffer.alloc(4, 0xff);
+const scriptSpendType = Buffer.from([2]);
 const sha256 = data => createHash('sha256').update(data).digest();
-const sigHashNone = 2;
-const sigHashSingle = 3;
 const tag = Buffer.from('TapSighash');
 
-/** Calculate the BIP 341 signature hash of a taproot key spend without annex
+/** Calculate the BIP 341 signature hash of a taproot input without an annex
+
+  A script spend signature hash also commits to the leaf that is spent, with
+  the BIP 342 key version and no executed code separator.
 
   {
     hashes: {
@@ -26,6 +32,7 @@ const tag = Buffer.from('TapSighash');
       [scripts]: <Hash of All Spent Output Scripts Buffer Object>
       sequences: <Hash of All Input Sequences Buffer Object>
     }
+    [leaf_hash]: <Spent Taproot Leaf Hash Hex String>
     parts: {
       locktime: <Serialized Lock Time Buffer Object>
       outpoints: [<Serialized Spent Outpoint Buffer Object>]
@@ -50,11 +57,12 @@ const tag = Buffer.from('TapSighash');
     hash: <Signature Hash Buffer Object>
   }
 */
-module.exports = ({hashes, parts, sighash, spent, vin}) => {
-  const outputType = sighash & outputTypeMask;
+module.exports = ({hashes, leaf_hash, parts, sighash, spent, vin}) => {
+  const outputType = sighash & tapSigHashOutputTypeMask;
 
-  const isAnyoneCanPay = !!(sighash & anyoneCanPayFlag);
+  const isAnyoneCanPay = !!(sighash & sigHashAnyoneCanPay);
   const isNone = outputType === sigHashNone;
+  const isScriptSpend = leaf_hash !== undefined;
   const isSingle = outputType === sigHashSingle;
 
   // Signing for one output needs an output at the input's index
@@ -89,7 +97,7 @@ module.exports = ({hashes, parts, sighash, spent, vin}) => {
     elements.push(hashes.outputs);
   }
 
-  elements.push(keySpendType);
+  elements.push(isScriptSpend ? scriptSpendType : keySpendType);
 
   // The signing input is committed to by its index or by its own details
   if (isAnyoneCanPay) {
@@ -109,6 +117,11 @@ module.exports = ({hashes, parts, sighash, spent, vin}) => {
   // Signing for one output commits to the output at the input's index
   if (isSingle) {
     elements.push(sha256(parts.outputs[vin]));
+  }
+
+  // A script spend commits to its leaf, the key version and code separator
+  if (isScriptSpend) {
+    elements.push(hexAsBuffer(leaf_hash), keyVersion, noCodeSeparator);
   }
 
   // The signature hash is a hash tagged as a BIP 341 signature hash

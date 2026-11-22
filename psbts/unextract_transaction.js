@@ -6,16 +6,16 @@ const extendPsbt = require('./extend_psbt');
 const {isNestedWitnessSpend} = require('./../spends');
 const {isP2shScript} = require('./../utxos');
 const {isWitnessProgram} = require('./../utxos');
+const {taprootWitnessVersion} = require('./../utxos/constants');
 const {transactionId} = require('./../transactions');
 const {witnessProgram} = require('./../utxos');
+const {xOnlyKeyByteLength} = require('./constants');
 
 const bufferAsHex = buffer => buffer.toString('hex');
 const hexAsBuffer = hex => Buffer.from(hex, 'hex');
 const {isArray} = Array;
 const isHex = n => typeof n === 'string' && /^(?:[0-9a-f]{2})*$/i.test(n);
 const {isSafeInteger} = Number;
-const taprootKeyByteLength = 32;
-const taprootVersion = 1;
 
 /** Convert a raw transaction into a finalized PSBT ready for extraction
 
@@ -164,10 +164,10 @@ module.exports = ({spending, transaction, utxos}) => {
 
     const {program, version} = witnessProgram({script: spentScript});
 
-    const isVersionOne = version === taprootVersion;
+    const isVersionOne = version === taprootWitnessVersion;
 
     // A taproot output is a version 1 witness program of a 32 byte key
-    const isTaproot = isVersionOne && program.length === taprootKeyByteLength;
+    const isTaproot = isVersionOne && program.length === xOnlyKeyByteLength;
 
     const elements = witness.map(hexAsBuffer);
 

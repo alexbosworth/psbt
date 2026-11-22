@@ -7,6 +7,7 @@ const {taprootSharedHashes} = require('./../../sighash');
 const {taprootSignatureHash} = require('./../../sighash');
 const {transactionParts} = require('./../../sighash');
 
+const leafHash = 'b4e5ca5925d9ce697c25442ed366680a0ae5dd6d6d9546e4088e0efb363cb1d7';
 const spent = [
   {script: '5120' + '44'.repeat(32), tokens: 50000},
   {script: '5120' + '55'.repeat(32), tokens: 30000},
@@ -70,6 +71,21 @@ const tests = {
     err: 'ExpectedOutputForInputSigningWithSigHashSingle',
     msg: 'Signing one output needs an output at the index of the input',
   },
+  a_script_spend_signs_its_leaf: {
+    args: {leaf_hash: leafHash, sighash: 0x00, vin: 0},
+    msg: 'A script spend signs the hash of the leaf that it spends',
+    result: '969148763b760980816ccb131906b5bc1becd3d760ff6e5a9d0a76e4183bac74',
+  },
+  a_script_spend_signing_its_input_alone_signs_its_leaf: {
+    args: {leaf_hash: leafHash, sighash: 0x83, vin: 0},
+    msg: 'A script spend that signs its input alone signs its leaf too',
+    result: '2840b509e438af5595a5a34fded452be2d48fa047f974f5847deaeca9e4996e5',
+  },
+  a_script_spend_signing_no_outputs_signs_its_leaf: {
+    args: {leaf_hash: leafHash, sighash: 0x02, vin: 0},
+    msg: 'A script spend that signs no outputs signs its leaf',
+    result: 'b7b011c9de74686d8e61e268fc2f0005a036d560b9e28c0d5f01ef69aa7bf156',
+  },
   every_input_needs_the_outputs_that_inputs_spend: {
     args: {is_unknown_other: true, sighash: 0x01, vin: 1},
     err: 'ExpectedSpentOutputsOfInputsToHashTaprootSignature',
@@ -89,9 +105,16 @@ Object.keys(tests).map(t => tests[t]).forEach(({args, err, msg, result}) => {
 
     const hashes = taprootSharedHashes({parts, spent: outputs});
 
-    const {sighash, vin} = args;
+    const {leaf_hash, sighash, vin} = args;
 
-    const signing = {hashes, parts, sighash, vin, spent: spent[vin]};
+    const signing = {
+      hashes,
+      leaf_hash,
+      parts,
+      sighash,
+      vin,
+      spent: spent[vin],
+    };
 
     if (!!err) {
       throws(() => taprootSignatureHash(signing), new Error(err));

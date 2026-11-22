@@ -4,11 +4,11 @@ const hash160 = require('./hash160');
 const {isP2shScript} = require('./../utxos');
 const {p2wshHashByteLength} = require('./../utxos/constants');
 const {witnessProgram} = require('./../utxos');
+const {witnessVersionZero} = require('./../utxos/constants');
 
 const bufferAsHex = buffer => buffer.toString('hex');
 const hashStart = 2;
 const sha256 = data => createHash('sha256').update(data).digest();
-const versionZero = 0;
 
 /** Find the redeem script and witness script that an output script pays to
 
@@ -45,15 +45,15 @@ module.exports = args => {
     const hash = bufferAsHex(scriptHash);
     const isKnownRedeem = !!redeemHash && redeemHash.equals(scriptHash);
 
-    const supplied = args.redeems.get(hash) || args.pushed.get(hash);
+    const suppliedRedeem = args.redeems.get(hash) || args.pushed.get(hash);
 
-    redeem = supplied || (isKnownRedeem ? knownRedeem : undefined);
+    redeem = suppliedRedeem || (isKnownRedeem ? knownRedeem : undefined);
   }
 
   // The witness script hash is in the output, or in the P2SH redeem script
   const {program, version} = witnessProgram({script: redeem || args.script});
 
-  const isVersionZero = version === versionZero;
+  const isVersionZero = version === witnessVersionZero;
 
   // A P2WSH program is a version 0 program of a script hash
   const isP2wsh = isVersionZero && program.length === p2wshHashByteLength;
@@ -68,9 +68,9 @@ module.exports = args => {
 
   const isKnownWitness = !!witnessHash && witnessHash.equals(program);
 
-  const supplied = args.witnesses.get(bufferAsHex(program));
+  const found = args.witnesses.get(bufferAsHex(program));
 
-  const witness = supplied || (isKnownWitness ? knownWitness : undefined);
+  const witness = found || (isKnownWitness ? knownWitness : undefined);
 
   return {redeem, witness};
 };

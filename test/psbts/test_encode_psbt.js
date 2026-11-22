@@ -109,7 +109,20 @@ const tests = {
     err: 'InvalidPsbtKeyTypeEncoding',
     msg: 'A key whose type number uses more bytes than necessary is rejected',
   },
-  a_key_with_a_type_beyond_the_safe_number_limit_is_encoded: {
+  a_key_with_the_largest_type_is_encoded: {
+    args: {
+      pairs: [
+        transaction,
+        {type: asBuffer('fe00000002'), value: asBuffer('01')},
+        separator,
+        separator,
+        separator,
+      ],
+    },
+    msg: 'A key with the largest type number, 0x02000000, is encoded',
+    result: {psbt: `${start}05fe000000020101${end}`},
+  },
+  a_key_with_a_type_above_the_largest_size_is_rejected: {
     args: {
       pairs: [
         transaction,
@@ -119,8 +132,8 @@ const tests = {
         separator,
       ],
     },
-    msg: 'A key with a type number beyond the safe number limit is encoded',
-    result: {psbt: `${start}09ff00000000000000010101${end}`},
+    err: 'ExpectedPsbtKeyTypeWithinSizeLimit',
+    msg: 'A key with a type number above 0x02000000 is rejected',
   },
   a_key_repeated_with_a_different_value_is_rejected: {
     args: {

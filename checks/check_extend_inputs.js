@@ -1,15 +1,15 @@
 const {extendHexFields} = require('./constants');
+const {fingerprintHexLength} = require('./constants');
 const {isBip32Path} = require('./../bip32');
 const {maxUint32} = require('./../psbts/constants');
 
-const fingerprintHexLength = 8;
 const hashTypeLimit = 255;
 const {isArray} = Array;
 const isHex = n => typeof n === 'string' && /^(?:[0-9a-f]{2})*$/i.test(n);
 const isObject = n => !!n && typeof n === 'object' && !Array.isArray(n);
 const {isSafeInteger} = Number;
-const leafHashHexLength = 64;
 const keyHexLengths = [64, 66, 130];
+const leafHashHexLength = 64;
 const signatureHexLength = 128;
 const xOnlyKeyHexLength = 64;
 

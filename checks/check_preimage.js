@@ -1,6 +1,4 @@
-const {createHash} = require('node:crypto');
-
-const types = require('./../psbts/types');
+const preimageHash = require('./../spends/preimage_hash');
 
 /** Check that a hash preimage matches the hash that it is keyed by
 
@@ -15,11 +13,7 @@ const types = require('./../psbts/types');
   <ExpectedPreimageMatchingHash Error>
 */
 module.exports = ({hash, preimage, type}) => {
-  // Hashing the preimage with each hash function of its type in turn
-  const expected = types.preimages[type].reduce((data, algorithm) => {
-    return createHash(algorithm).update(data).digest();
-  },
-  preimage);
+  const {hash: expected} = preimageHash({preimage, type});
 
   // The key is the type followed by exactly one hash of the expected size
   if (hash.length !== expected.length) {

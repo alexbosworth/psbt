@@ -1,8 +1,8 @@
-const bip66 = require('bip66')
+const bip66 = require('bip66');
 
 const fromDer = require('./from_der');
-const {sigHashByteLength} = require('./constants');
 const {sigByteLength} = require('./constants');
+const {sigHashByteLength} = require('./constants');
 
 /** Decode signature
 

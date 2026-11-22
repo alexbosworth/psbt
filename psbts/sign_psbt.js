@@ -1,7 +1,7 @@
 const {decodeWif} = require('@alexbosworth/blockchain');
 const {pointFromScalar} = require('tiny-secp256k1');
-const {sign} = require('tiny-secp256k1');
 
+const {checkFeeRate} = require('./../checks');
 const decodePsbt = require('./decode_psbt');
 const {defaultSigHashType} = require('./constants');
 const {ecdsaSigHashTypes} = require('./constants');
@@ -9,15 +9,19 @@ const {encodeSignature} = require('./../signatures');
 const {hash160} = require('./../spends');
 const {inputSignatureHash} = require('./../sighash');
 const {inputSpend} = require('./../spends');
+const {leafSigningKeys} = require('./../spends');
 const {legacyTransactionComponents} = require('./../transactions');
+const {lowRSignature} = require('./../signatures');
 const networks = require('./networks');
 const {scriptSigningKeys} = require('./../spends');
+const {sigHashAnyoneCanPay} = require('./constants');
 const {sigHashOutputTypeMask} = require('./constants');
 const {sigHashSingle} = require('./constants');
 const {spentOutputs} = require('./../spends');
-const {taprootKeySpendSignature} = require('./../spends');
 const {taprootOutputKey} = require('./../utxos');
 const {taprootSharedHashes} = require('./../sighash');
+const {taprootSignature} = require('./../spends');
+const {taprootSighashType} = require('./../signatures');
 const {taprootSigningKey} = require('./../spends');
 const {taprootTweakedKey} = require('./../signatures');
 const {transactionParts} = require('./../sighash');
@@ -25,9 +29,17 @@ const updatePsbt = require('./update_psbt');
 const {witnessSharedHashes} = require('./../sighash');
 
 const bufferAsHex = buffer => buffer.toString('hex');
+const byteLengthOf = hex => hexAsBuffer(hex).length;
+const hexAsBuffer = hex => Buffer.from(hex, 'hex');
 const {isArray} = Array;
+const isAnyoneCanPay = hex => {
+  const {hash_type} = taprootSighashType({signature: hexAsBuffer(hex)});
+
+  return !!(hash_type & sigHashAnyoneCanPay);
+};
+const isSigningAll = n => !n || n === defaultSigHashType;
 const isSingle = n => (n & sigHashOutputTypeMask) === sigHashSingle;
-const signHash = (hash, key) => Buffer.from(sign(hash, key.private_key));
+const signedBy = n => n.signature;
 const xOnlyOf = publicKey => publicKey.subarray(1, 33);
 
 /** Update a PSBT with signatures
@@ -40,8 +52,19 @@ const xOnlyOf = publicKey => publicKey.subarray(1, 33);
   A taproot input gets a key spend signature from the key of its output, or
   from its internal key tweaked with the merkle root of its script tree. A
   signing key is also tried as the internal key of an output without a script
-  tree. Taproot inputs without a sighash type are signed with the default
-  sighash type, and taproot inputs with a key spend signature are skipped.
+  tree. When no signing key signs for the output key, leaf scripts get script
+  spend signatures from the signing keys that they check, when they are a
+  miniscript of keys, k of n keys, timelocks and hashlocks joined with and_v.
+  Taproot inputs without a sighash type are signed with the default sighash
+  type, and taproot inputs with a key spend signature are skipped.
+
+  Signatures commit to the whole transaction by default. Signing an input
+  whose sighash type is not SIGHASH_ALL, or the default of a taproot input,
+  fails unless that sighash type is allowed, as BIP 174 requires.
+
+  ECDSA signatures have a low R value, as Bitcoin Core makes them, so that
+  they encode one byte shorter. Taproot signatures are made with new random
+  data each time, as BIP 340 advises, so signing again gives another signature.
 
   Version 0 witness inputs are only signed with compressed public keys.
 
@@ -49,10 +72,35 @@ const xOnlyOf = publicKey => publicKey.subarray(1, 33);
   UTXO to be signed. A taproot signature that signs every input needs the
   UTXO of every input.
 
+  When every input has a UTXO, the fee is checked, and no signatures are
+  returned when the check fails: outputs cannot spend more than the inputs, and
+  the fee rate cannot be over the maximum fee rate, which is 25,000 tokens per
+  vbyte unless another maximum is given. A given maximum fee rate needs the
+  UTXO of every input.
+
+  A given maximum fee rate also needs the full previous transaction of each
+  input, unless every signature that this makes is a taproot signature of every
+  input. Other signatures, such as ECDSA signatures and taproot signatures with
+  SIGHASH_ANYONECANPAY, do not commit to the amount of every input, so a
+  witness UTXO alone could claim less than its input spends. The default
+  maximum fee rate only catches gross mistakes, such as a large input without
+  its change output, but it trusts the amount of a witness UTXO, so it does not
+  protect against a PSBT that misstates an amount. A maximum fee rate of
+  Infinity does not limit the fee.
+
+  The fee rate is measured with the size of the transaction without its
+  signatures, which is never more than its signed virtual size. With the
+  amounts that the PSBT gives, a signed transaction never pays over the maximum
+  fee rate, but a fee rate that is just within the maximum for the signed
+  transaction can be rejected: the measured fee rate is a little higher for
+  witness inputs, and up to a few times higher for legacy inputs.
+
   The network is bitcoin, regtest, signet, testnet, or testnet4. An
   unrecognized network name is taken to be the bitcoin network.
 
   {
+    [allowed_sighash_types]: [<Also Allow Signing With Sighash Type Number>]
+    [max_fee_tokens_per_vbyte]: <Maximum Fee Tokens Per Virtual Byte Number>
     network: <Network Name String>
     psbt: <BIP 174 Encoded PSBT Hex String>
     signing_keys: [<WIF Encoded Private Key String>]
@@ -76,6 +124,15 @@ module.exports = args => {
   if (!isArray(args.signing_keys)) {
     throw new Error('ExpectedSigningKeysToSignPsbt');
   }
+
+  const allowed = args.allowed_sighash_types;
+
+  if (allowed !== undefined && !isArray(allowed)) {
+    throw new Error('ExpectedArrayOfAllowedSigHashTypesToSignPsbt');
+  }
+
+  // Signatures that do not commit to the whole transaction must be allowed
+  const isAllowed = n => isSigningAll(n) || (allowed || []).includes(n);
 
   // Signing keys are decoded for the network, or bitcoin when it is unknown
   const network = networks[args.network] || networks.bitcoin;
@@ -143,7 +200,7 @@ module.exports = args => {
       return;
     }
 
-    // A taproot input is signed with a key spend signature for its output key
+    // A taproot input is signed with a key spend or with its leaf scripts
     if (!!output_key) {
       // Exit early when the input already has a key spend signature
       if (input.taproot_key_spend_sig !== undefined) {
@@ -157,21 +214,64 @@ module.exports = args => {
         tweaked: tweakedKeys,
       });
 
-      // Exit early when none of the signing keys sign for the output key
-      if (!private_key) {
+      // A key spend is signed when a signing key signs for the output key
+      if (!!private_key) {
+        // The sighash type of the input has to be allowed to sign the input
+        if (!isAllowed(input.sighash_type)) {
+          throw new Error('ExpectedAllowedSigHashTypeToSignInput');
+        }
+
+        const {signature} = taprootSignature({
+          parts,
+          private_key,
+          vin,
+          hashes: taprootHashes,
+          sighash_type: input.sighash_type,
+          spent: spent[vin],
+        });
+
+        return taprootSignatures.push({vin, key_spend_sig: signature});
+      }
+
+      const {keys: leafKeys} = leafSigningKeys({
+        input,
+        output_key,
+        keys: taprootKeys,
+      });
+
+      // Exit early when no leaf script checks a signing key
+      if (!leafKeys.length) {
         return;
       }
 
-      const {signature} = taprootKeySpendSignature({
-        parts,
-        private_key,
-        vin,
-        hashes: taprootHashes,
-        sighash_type: input.sighash_type,
-        spent: spent[vin],
+      // The sighash type of the input has to be allowed to sign the input
+      if (!isAllowed(input.sighash_type)) {
+        throw new Error('ExpectedAllowedSigHashTypeToSignInput');
+      }
+
+      // Each signing key signs for the leaf that checks it
+      const scriptSignatures = leafKeys.map(key => {
+        const {signature} = taprootSignature({
+          parts,
+          vin,
+          hashes: taprootHashes,
+          leaf_hash: key.leaf_hash,
+          private_key: key.private_key,
+          sighash_type: input.sighash_type,
+          spent: spent[vin],
+        });
+
+        return {
+          signature,
+          leaf_hash: key.leaf_hash,
+          public_key: key.public_key,
+        };
       });
 
-      return taprootSignatures.push({vin, key_spend_sig: signature});
+      return taprootSignatures.push({
+        vin,
+        script_signatures: scriptSignatures,
+      });
     }
 
     const spend = inputSpend({input, spent: spent[vin]});
@@ -213,6 +313,11 @@ module.exports = args => {
     // The signature hash type is chosen once, to hash and to encode with
     const sighash = hasSigHash ? input.sighash_type : defaultSigHashType;
 
+    // The sighash type of the input has to be allowed to sign the input
+    if (!isAllowed(sighash)) {
+      throw new Error('ExpectedAllowedSigHashTypeToSignInput');
+    }
+
     if (!ecdsaSigHashTypes.includes(sighash)) {
       throw new Error('UnsupportedSigHashTypeToSign');
     }
@@ -235,9 +340,11 @@ module.exports = args => {
     });
 
     signingKeys.forEach(key => {
+      const signed = lowRSignature({hash, private_key: key.private_key});
+
       const signature = encodeSignature({
         flag: sighash,
-        signature: bufferAsHex(signHash(hash, key)),
+        signature: bufferAsHex(signed.signature),
       });
 
       return signatures.push({
@@ -249,6 +356,27 @@ module.exports = args => {
     });
 
     return;
+  });
+
+  const madeTaprootSignatures = taprootSignatures.flatMap(n => {
+    return [n.key_spend_sig, ...(n.script_signatures || []).map(signedBy)];
+  }).filter(n => !!n);
+
+  const hasTaprootSignatures = !!madeTaprootSignatures.length;
+  const isOfOneInput = !!madeTaprootSignatures.find(isAnyoneCanPay);
+
+  // When every signature made commits to every amount, wrong amounts fail
+  const isAmountsSigned = hasTaprootSignatures && !isOfOneInput &&
+    !signatures.length;
+
+  // The fee is checked when the output that every input spends is known
+  checkFeeRate({
+    spent,
+    inputs: decoded.inputs,
+    is_amounts_signed: isAmountsSigned,
+    max_fee_tokens_per_vbyte: args.max_fee_tokens_per_vbyte,
+    outputs: transaction.outputs,
+    vsize: byteLengthOf(decoded.unsigned_transaction),
   });
 
   return updatePsbt({

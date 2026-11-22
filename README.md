@@ -12,9 +12,16 @@ The format is defined in BIP-0174:
 
 Combine multiple PSBTs
 
-Values that describe a spend, such as UTXOs, scripts, key origins, and
-sighash types, must match across PSBTs. For other values that differ, such
-as signatures and final scripts, the earliest PSBT's value is used.
+Values that describe a spend, such as UTXOs, scripts, key origins, MuSig2
+participants, and sighash types, must match across PSBTs. For other values
+that differ, such as final scripts, MuSig2 public nonces and MuSig2
+partial signatures, the earliest PSBT's value is used.
+
+Signatures that differ for a key are checked against the transaction and
+the output that their input spends. When the input has a sighash type,
+only signatures of that sighash type are considered, if there are any.
+The earliest valid signature is used, or the earliest signature when none
+of them can be checked and found valid.
 
 Signatures must use the sighash type of their input when it has one. A 64
 byte taproot signature uses the default sighash type.
@@ -43,12 +50,12 @@ the timelock take effect
         script: <Output ScriptPub Hex String>
         tokens: <Sending Tokens Number>
       }]
+      [timelock]: <Set Lock Time on Transaction To Number>
       utxos: [{
         id: <Transaction Id Hex String>
         [sequence]: <Sequence Number>
         vout: <Output Index Number>
       }]
-      [timelock]: <Set Lock Time on Transaction To Number>
       [version]: <Transaction Version Number>
     }
 
@@ -65,8 +72,9 @@ the timelock take effect
 Decode a BIP 174 encoded PSBT
 
 Public keys are returned exactly as they are encoded in the PSBT. The PSBT
-version, global extended public keys, proprietary fields, and hash preimages
-are checked and returned as unrecognized attributes.
+version, global extended public keys and proprietary fields are checked and
+returned as unrecognized attributes. Hash preimages and MuSig2 fields are
+checked and returned with their keys and values.
 
 A final script witness is returned as its length prefixed elements, without
 the count of elements that comes before them in the PSBT.
@@ -84,25 +92,46 @@ the count of elements that comes before them in the PSBT.
         [bip32_derivations]: [{
           fingerprint: <Public Key Fingerprint Hex String>
           [leaf_hashes]: [<Taproot Leaf Hash Hex String>]
-          [path]: <BIP 32 Child / Hardened Child / Index Derivation Path String>
+          [path]: <BIP 32 Child/HardenedChild/Index Derivation Path String>
           public_key: <Public Key Hex String>
         }]
         [final_scriptsig]: <Final ScriptSig Hex String>
         [final_scriptwitness]: <Witness Elements Without Count Hex String>
+        [musig2_partial_signatures]: [{
+          aggregate_key: <Aggregate Public Key Hex String>
+          [leaf_hash]: <Taproot Leaf Hash Hex String>
+          partial_signature: <Partial Signature Hex String>
+          participant_key: <Participant Public Key Hex String>
+        }]
+        [musig2_participants]: [{
+          aggregate_key: <Aggregate Public Key Hex String>
+          participant_keys: [<Participant Public Key Hex String>]
+        }]
+        [musig2_public_nonces]: [{
+          aggregate_key: <Aggregate Public Key Hex String>
+          [leaf_hash]: <Taproot Leaf Hash Hex String>
+          participant_key: <Participant Public Key Hex String>
+          public_nonce: <Public Nonce Hex String>
+        }]
         [non_witness_utxo]: <Non-Witness Hex Encoded Transaction String>
         [partial_sig]: [{
           hash_type: <Signature Hash Type Number>
           public_key: <Public Key Hex String>
           signature: <Signature Hex String>
         }]
+        [preimages]: [{
+          hash: <Hash Hex String>
+          hash_function: <Hash Function Name String>
+          preimage: <Preimage Hex String>
+        }]
         [redeem_script]: <Hex Encoded Redeem Script String>
         [sighash_type]: <Sighash Type Number>
-        [taproot_control_block]: <Taproot Script Spend Control Block Hex String>
+        [taproot_control_block]: <Taproot Control Block Hex String>
         [taproot_leaf_hash]: <Taproot Leaf Hash Hex String>
         [taproot_leaf_public_key]: <Leaf Script X Only Public Key Hex String>
         [taproot_leaf_script]: <Taproot Leaf Spend Script Hex String>
         [taproot_leaf_scripts]: [{
-          control_block: <Taproot Script Spend Control Block Hex String>
+          control_block: <Taproot Control Block Hex String>
           script: <Taproot Leaf Spend Script Hex String>
           version: <Taproot Leaf Spend Script Version Number>
         }]
@@ -140,6 +169,10 @@ the count of elements that comes before them in the PSBT.
           [leaf_hashes]: [<Taproot Leaf Hash Hex String>]
           [path]: <BIP 32 Child/HardenedChild/Index Derivation Path String>
           public_key: <Public Key Hex String>
+        }]
+        [musig2_participants]: [{
+          aggregate_key: <Aggregate Public Key Hex String>
+          participant_keys: [<Participant Public Key Hex String>]
         }]
         [redeem_script]: <Hex Encoded Redeem Script>
         [taproot_internal_key]: <X Only Taproot Internal Public Key Hex String>
@@ -207,7 +240,7 @@ witness elements, then each length prefixed element.
         [bip32_derivations]: [{
           fingerprint: <Public Key Fingerprint Hex String>
           [leaf_hashes]: [<Taproot Leaf Hash Hex String>]
-          [path]: <BIP 32 Child / Hardened Child / Index Derivation Path String>
+          [path]: <BIP 32 Child/HardenedChild/Index Derivation Path String>
           public_key: <Public Key Hex String>
         }]
         [final_scriptsig]: <Final ScriptSig Hex String>
@@ -248,7 +281,32 @@ which can be empty. A transaction needs inputs and outputs to be extracted.
 The transaction is serialized with witnesses when an input has a final
 script witness with at least one element, even if the element is empty.
 
+Final scripts are checked against the output that their input spends, when it
+is known and it is a kind of output that finalizing supports. Scripts must be
+the scripts that the output pays to, and signatures must be valid signatures
+that nodes relay, with a low s value. Scripts that only push data are run, and
+so are the rules that make a script fail whatever it runs on, such as its size,
+its pushes and disabled opcodes. A scriptSig that always fails is rejected even
+when its spent output is not known. Other final scripts, and taproot spends
+with an annex, are not checked.
+
+When every input has a UTXO, the fee is checked: outputs cannot spend more
+than the inputs, and the fee rate cannot be over the maximum fee rate,
+which is 25,000 tokens per vbyte unless another maximum is given. A given
+maximum fee rate needs the UTXO of every input to check it.
+
+A given maximum fee rate also needs the full previous transaction of each
+input, unless a valid final taproot signature signs every input. Other
+signatures, such as version 0 witness signatures and taproot signatures with
+SIGHASH_ANYONECANPAY, only commit to the amount of their own input, so a
+witness UTXO alone could claim less than its input spends. The default maximum
+fee rate only catches gross mistakes, such as a large input without its change
+output, but it trusts the amount of a witness UTXO, so it does not protect
+against a PSBT that misstates an amount. A maximum fee rate of Infinity does
+not limit the fee.
+
     {
+      [max_fee_tokens_per_vbyte]: <Maximum Fee Tokens Per Virtual Byte Number>
       psbt: <BIP 174 Encoded PSBT Hex String>
     }
 
@@ -267,12 +325,25 @@ Finalize the inputs of a PSBT
 Inputs are finalized for the output that they spend, so they need a UTXO.
 The output must pay to a public key, a public key hash, or a multisig,
 directly or through a redeem or witness script, or be a taproot output with
-a key spend signature.
+a key spend signature or a leaf script that can be satisfied.
 
 Signatures of the keys that a script pays to are checked against the
-transaction and the outputs that they spend, and only valid signatures are
-used. ECDSA signatures need a low s value. A taproot key spend signature
-that signs every input needs the output that each input spends.
+transaction and the outputs that they spend, and an invalid signature stops
+its input from being finalized. ECDSA signatures need a low s value. A
+taproot signature that signs every input needs the output that each input
+spends. A key spend signature that cannot be checked without them is not
+used when a leaf script can spend the input instead.
+
+A taproot output without a valid key spend signature is spent with the
+smallest witness of a leaf script that is a miniscript of keys, k of n
+keys (multi_a), timelocks (older and after) and hashlocks (sha256, hash256,
+ripemd160 and hash160) joined with and_v. The leaf script is satisfied with
+valid signatures, exactly k of them for k of n keys, preimages that the
+PSBT has for its hashlocks, and a sequence and lock time that meet its
+timelocks.
+
+An input that is already final keeps its final scripts. Its final scripts are
+checked the same way as the final scripts of a transaction being extracted.
 
 A P2SH redeem script can be at most 520 bytes, the most that a scriptSig
 can push. Witness scripts are not limited this way.
@@ -309,8 +380,19 @@ signed an input are skipped.
 A taproot input gets a key spend signature from the key of its output, or
 from its internal key tweaked with the merkle root of its script tree. A
 signing key is also tried as the internal key of an output without a script
-tree. Taproot inputs without a sighash type are signed with the default
-sighash type, and taproot inputs with a key spend signature are skipped.
+tree. When no signing key signs for the output key, leaf scripts get script
+spend signatures from the signing keys that they check, when they are a
+miniscript of keys, k of n keys, timelocks and hashlocks joined with and_v.
+Taproot inputs without a sighash type are signed with the default sighash
+type, and taproot inputs with a key spend signature are skipped.
+
+Signatures commit to the whole transaction by default. Signing an input
+whose sighash type is not SIGHASH_ALL, or the default of a taproot input,
+fails unless that sighash type is allowed, as BIP 174 requires.
+
+ECDSA signatures have a low R value, as Bitcoin Core makes them, so that
+they encode one byte shorter. Taproot signatures are made with new random
+data each time, as BIP 340 advises, so signing again gives another signature.
 
 Version 0 witness inputs are only signed with compressed public keys.
 
@@ -318,10 +400,35 @@ Legacy inputs need their full previous transaction and witness inputs need a
 UTXO to be signed. A taproot signature that signs every input needs the
 UTXO of every input.
 
+When every input has a UTXO, the fee is checked, and no signatures are returned
+when the check fails: outputs cannot spend more than the inputs, and the fee
+rate cannot be over the maximum fee rate, which is 25,000 tokens per vbyte
+unless another maximum is given. A given maximum fee rate needs the UTXO of
+every input.
+
+A given maximum fee rate also needs the full previous transaction of each
+input, unless every signature that this makes is a taproot signature of every
+input. Other signatures, such as ECDSA signatures and taproot signatures with
+SIGHASH_ANYONECANPAY, do not commit to the amount of every input, so a witness
+UTXO alone could claim less than its input spends. The default maximum fee rate
+only catches gross mistakes, such as a large input without its change output,
+but it trusts the amount of a witness UTXO, so it does not protect against a
+PSBT that misstates an amount. A maximum fee rate of Infinity does not limit
+the fee.
+
+The fee rate is measured with the size of the transaction without its
+signatures, which is never more than its signed virtual size. With the amounts
+that the PSBT gives, a signed transaction never pays over the maximum fee rate,
+but a fee rate that is just within the maximum for the signed transaction can
+be rejected: the measured fee rate is a little higher for witness inputs, and
+up to a few times higher for legacy inputs.
+
 The network is bitcoin, regtest, signet, testnet, or testnet4. An
 unrecognized network name is taken to be the bitcoin network.
 
     {
+      [allowed_sighash_types]: [<Also Allow Signing With Sighash Type Number>]
+      [max_fee_tokens_per_vbyte]: <Maximum Fee Tokens Per Virtual Byte Number>
       network: <Network Name String>
       psbt: <BIP 174 Encoded PSBT Hex String>
       signing_keys: [<WIF Encoded Private Key String>]
@@ -341,9 +448,10 @@ Convert a signed transaction to a signed PSBT
 
 Inputs can spend P2PKH, P2WPKH, and nested P2WPKH outputs, and P2SH, P2WSH,
 nested P2WSH, and bare outputs with a script that pays to a public key, to
-a public key hash, or to a multisig where every key signs. Other spends are
-rejected, as is a conversion that would not finalize to the same
-transaction.
+a public key hash, or to a multisig. Taproot inputs can be key spends, or
+spends of a leaf script that is a miniscript of keys, k of n keys,
+timelocks and hashlocks joined with and_v. Other spends are rejected, as is
+a conversion that would not finalize to the same transaction.
 
 The PSBT keeps the exact locktime and input sequences of the transaction.
 
@@ -400,6 +508,20 @@ Scripts and derivations are matched to the output that each input spends and
 to each output. Derivations are only added for keys that the scripts check
 signatures with.
 
+Taproot key origins are added for the internal key of a taproot input or
+output, and for keys that its leaf scripts check signatures with, listing
+those leaves. A derivation key that tweaks to the key of a taproot output
+without a script tree is added as its internal key.
+
+When the output being spent is known, taproot input fields are only added
+for a taproot output, and an internal key, merkle root and leaf scripts
+must commit to its output key. Leaf scripts must be in the script tree of
+the internal key and merkle root, and give the internal key and merkle root
+of their control blocks when these are not otherwise known.
+
+A preimage is added to its input keyed by its hash, made with its hash
+function: hash160, hash256, ripemd160 or sha256.
+
 A supplied funding transaction is added as the witness UTXO of a witness
 output, and as the full transaction of a legacy or version 0 witness output,
 so that signers can check the amount being spent.
@@ -423,6 +545,11 @@ signatures do not set a sighash type.
         [path]: <BIP 32 Derivation Path String>
         public_key: <Public Key Hex String>
       }]
+      [preimages]: [{
+        hash_function: <Hash Function Name String>
+        preimage: <Preimage Hex String>
+        vin: <Input Index Number>
+      }]
       psbt: <BIP 174 Encoded PSBT String>
       [redeem_scripts]: [<Hex Encoded Redeem Script String>]
       [sighashes]: [{
@@ -437,7 +564,18 @@ signatures do not set a sighash type.
         vin: <Signature Input Index Number>
       }]
       [taproot_inputs]: [{
+        [internal_key]: <Taproot Internal X Only Public Key Hex String>
         [key_spend_sig]: <Taproot Key Spend Signature Hex String>
+        [leaf_scripts]: [{
+          control_block: <Taproot Control Block Hex String>
+          script: <Taproot Leaf Script Hex String>
+        }]
+        [root_hash]: <Taproot Merkle Root Hash Hex String>
+        [script_signatures]: [{
+          leaf_hash: <Taproot Leaf Hash Hex String>
+          public_key: <Leaf Script X Only Public Key Hex String>
+          signature: <Taproot Script Spend Signature Hex String>
+        }]
         vin: <Input Index Number>
       }]
       [transactions]: [<Hex Encoded Transaction String>]

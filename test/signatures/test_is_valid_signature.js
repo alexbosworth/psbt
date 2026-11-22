@@ -34,7 +34,11 @@ const tests = {
     result: false,
   },
   a_signature_with_a_high_s_value_is_not_valid: {
-    args: {hash, public_key: publicKey, signature: r + highS.padStart(64, '0')},
+    args: {
+      hash,
+      public_key: publicKey,
+      signature: r + highS.padStart(64, '0'),
+    },
     msg: 'A signature with a high s value is not valid',
     result: false,
   },

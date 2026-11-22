@@ -13,12 +13,25 @@ const {witnessSharedHashes} = require('./../sighash');
   Inputs are finalized for the output that they spend, so they need a UTXO.
   The output must pay to a public key, a public key hash, or a multisig,
   directly or through a redeem or witness script, or be a taproot output with
-  a key spend signature.
+  a key spend signature or a leaf script that can be satisfied.
 
   Signatures of the keys that a script pays to are checked against the
-  transaction and the outputs that they spend, and only valid signatures are
-  used. ECDSA signatures need a low s value. A taproot key spend signature
-  that signs every input needs the output that each input spends.
+  transaction and the outputs that they spend, and an invalid signature stops
+  its input from being finalized. ECDSA signatures need a low s value. A
+  taproot signature that signs every input needs the output that each input
+  spends. A key spend signature that cannot be checked without them is not
+  used when a leaf script can spend the input instead.
+
+  A taproot output without a valid key spend signature is spent with the
+  smallest witness of a leaf script that is a miniscript of keys, k of n
+  keys (multi_a), timelocks (older and after) and hashlocks (sha256, hash256,
+  ripemd160 and hash160) joined with and_v. The leaf script is satisfied with
+  valid signatures, exactly k of them for k of n keys, preimages that the
+  PSBT has for its hashlocks, and a sequence and lock time that meet its
+  timelocks.
+
+  An input that is already final keeps its final scripts. Its final scripts are
+  checked the same way as the final scripts of a transaction being extracted.
 
   A P2SH redeem script can be at most 520 bytes, the most that a scriptSig
   can push. Witness scripts are not limited this way.

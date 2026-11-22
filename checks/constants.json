@@ -6,5 +6,9 @@
     "redeem_script",
     "taproot_key_spend_sig",
     "witness_script"
-  ]
+  ],
+  "controlBlockBaseHexLength": 66,
+  "controlBlockMaxHexLength": 8258,
+  "controlBlockNodeHexLength": 64,
+  "fingerprintHexLength": 8
 }

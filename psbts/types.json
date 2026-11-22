@@ -25,13 +25,23 @@
     "witness_script": "05",
     "witness_utxo": "01"
   },
+  "musig2": {
+    "input": {
+      "1a": "participant_pubkeys",
+      "1b": "pub_nonce",
+      "1c": "partial_sig"
+    },
+    "output": {
+      "08": "participant_pubkeys"
+    }
+  },
   "must_match": {
     "global": ["01", "fb"],
     "input": [
       "01", "03", "04", "05", "06", "0a", "0b", "0c", "0d", "15", "16", "17",
-      "18"
+      "18", "1a"
     ],
-    "output": ["00", "01", "02", "05", "06", "07"]
+    "output": ["00", "01", "02", "05", "06", "07", "08"]
   },
   "order": {
     "global": ["00", "01", "fb"],
@@ -50,6 +60,12 @@
     "tap_tree": "06",
     "witness_script": "01"
   },
+  "preimage_hash_functions": {
+    "0a": "ripemd160",
+    "0b": "sha256",
+    "0c": "hash160",
+    "0d": "hash256"
+  },
   "preimages": {
     "0a": ["ripemd160"],
     "0b": ["sha256"],
@@ -58,7 +74,7 @@
   },
   "signing": [
     "02", "03", "04", "05", "06", "0a", "0b", "0c", "0d",
-    "13", "14", "15", "16", "17", "18"
+    "13", "14", "15", "16", "17", "18", "1a", "1b", "1c"
   ],
   "taproot_input": ["13", "14", "15", "16", "17", "18"],
   "taproot_output": ["05", "06", "07"],

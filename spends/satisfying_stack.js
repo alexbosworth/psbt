@@ -7,7 +7,7 @@ const emptyElement = Buffer.alloc(0);
 /** Make the stack elements that satisfy a script with signatures
 
   The script pays to a public key, to a public key hash, or to a multisig of
-  public keys. Only valid signatures of the keys that it pays to are used.
+  public keys. Signatures of the keys that it pays to have to be valid.
 
   {
     script: <Script Buffer Object>
@@ -75,10 +75,10 @@ module.exports = ({script, signatures}) => {
     throw new Error('UnsupportedScriptTypeToFinalize');
   }
 
-  // Only valid signatures can be used to satisfy the multisig
   signatures.forEach(n => {
+    // A signature of a key of the multisig has to be valid
     if (!n.is_valid) {
-      return;
+      throw new Error('ExpectedValidSignatureForPaidPublicKey');
     }
 
     return signaturesByKey.set(bufferAsHex(n.public_key), n.signature);

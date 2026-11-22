@@ -57,7 +57,7 @@ module.exports = args => {
   return {
     section: section
       .map(({pair}) => ({pair, rank: rankOf(pair.type)}))
-      .sort((a, b) => a.rank - b.rank)
+      .toSorted((a, b) => a.rank - b.rank)
       .map(({pair}) => pair),
   };
 };

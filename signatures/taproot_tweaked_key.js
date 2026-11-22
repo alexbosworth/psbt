@@ -1,16 +1,12 @@
-const {createHash} = require('node:crypto');
-
 const {pointFromScalar} = require('tiny-secp256k1');
 const {privateAdd} = require('tiny-secp256k1');
 const {privateNegate} = require('tiny-secp256k1');
 const {xOnlyPointFromScalar} = require('tiny-secp256k1');
 
-const bufferAsHex = bytes => Buffer.from(bytes).toString('hex');
-const hexAsBuffer = hex => Buffer.from(hex, 'hex');
+const taprootTweak = require('./../utxos/taproot_tweak');
+
+const bytesAsHex = bytes => Buffer.from(bytes).toString('hex');
 const isOddKey = publicKey => publicKey[0] === 3;
-const noMerkleRoot = Buffer.alloc(0);
-const sha256 = data => createHash('sha256').update(data).digest();
-const tag = Buffer.from('TapTweak');
 
 /** Tweak an internal private key to get the private key of its taproot output
 
@@ -30,15 +26,11 @@ const tag = Buffer.from('TapTweak');
   }
 */
 module.exports = ({merkle_root, private_key}) => {
-  const hasRoot = merkle_root !== undefined;
   const publicKey = pointFromScalar(private_key, true);
-  const tagHash = sha256(tag);
 
   const internalKey = publicKey.subarray(1);
-  const root = hasRoot ? hexAsBuffer(merkle_root) : noMerkleRoot;
 
-  // The tweak is a hash tagged as a taproot tweak of the key and the root
-  const tweak = sha256(Buffer.concat([tagHash, tagHash, internalKey, root]));
+  const {tweak} = taprootTweak({merkle_root, internal_key: internalKey});
 
   // The internal key is used as the key with the even public key
   const key = isOddKey(publicKey) ? privateNegate(private_key) : private_key;
@@ -46,7 +38,7 @@ module.exports = ({merkle_root, private_key}) => {
   const tweaked = privateAdd(key, tweak);
 
   return {
-    output_key: bufferAsHex(xOnlyPointFromScalar(tweaked)),
+    output_key: bytesAsHex(xOnlyPointFromScalar(tweaked)),
     private_key: Buffer.from(tweaked),
   };
 };

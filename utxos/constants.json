@@ -7,5 +7,7 @@
   "p2pkhHashByteLength": 20,
   "p2shHashByteLength": 20,
   "p2wshHashByteLength": 32,
-  "witnessScriptPubElementsLen": 2
+  "taprootWitnessVersion": 1,
+  "witnessScriptPubElementsLen": 2,
+  "witnessVersionZero": 0
 }

@@ -4,7 +4,6 @@ const bip32Path = require('./bip32_path');
 
 const bufferAsHex = buffer => buffer.toString('hex');
 const encode = number => numberAsCompactInt({number}).encoded;
-const encodeList = n => encode(n.length).toString('hex') + n.join('');
 const isLegacy = n => [66, 130].includes(n.public_key.length);
 const isTaproot = n => n.public_key.length === 64;
 
@@ -43,8 +42,11 @@ module.exports = args => {
 
   const taproot = args.bip32_derivations.filter(isTaproot).map(derivation => {
     // Leaf hashes that are not given are an empty list of leaf hashes
-    const leafs = encodeList(derivation.leaf_hashes || []);
+    const leafHashes = derivation.leaf_hashes || [];
     const {path} = derivation;
+
+    // The leaf hashes are their count and then the hashes, one after another
+    const leafs = bufferAsHex(encode(leafHashes.length)) + leafHashes.join('');
 
     return {
       key: derivation.public_key,

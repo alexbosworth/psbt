@@ -2,8 +2,7 @@ const {maxWitnessProgramByteLength} = require('./constants');
 const {minWitnessProgramByteLength} = require('./constants');
 const {p2pkhHashByteLength} = require('./constants');
 const {p2wshHashByteLength} = require('./constants');
-
-const versionZero = 0;
+const {witnessVersionZero} = require('./constants');
 
 /** Determine if a witness program has a valid length for its version
 
@@ -16,7 +15,7 @@ const versionZero = 0;
   <Has Valid Program Length Bool>
 */
 module.exports = ({program, version}) => {
-  if (version === versionZero) {
+  if (version === witnessVersionZero) {
     return [p2pkhHashByteLength, p2wshHashByteLength].includes(program.length);
   }
 

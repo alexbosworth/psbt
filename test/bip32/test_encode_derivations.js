@@ -50,6 +50,25 @@ const tests = {
       }],
     },
   },
+  a_taproot_derivation_without_leaf_hashes_lists_none: {
+    args: {
+      bip32_derivations: [{
+        fingerprint: 'fffffffe',
+        path: `m/86'/0'/0'/0/0`,
+        public_key: 'aaaa047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7aba' +
+          'c09b95c70aa',
+      }],
+    },
+    msg: 'A taproot derivation without leaf hashes is encoded with none',
+    result: {
+      legacy: [],
+      taproot: [{
+        key: 'aaaa047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c7' +
+          '0aa',
+        value: '00fffffffe5600008000000080000000800000000000000000',
+      }],
+    },
+  },
   an_empty_derivations_list_is_encoded_as_empty_lists: {
     args: {bip32_derivations: []},
     msg: 'An empty derivations list is encoded as empty lists',

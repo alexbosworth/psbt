@@ -57,6 +57,8 @@ module.exports = ({outputs, timelock, utxos, version}) => {
     if (!output || !isTokens(output.tokens)) {
       throw new Error('ExpectedNonNegativeIntegerTokensForNewPsbtOutput');
     }
+
+    return;
   });
 
   // An output script is complete hex, and it can be empty
@@ -64,6 +66,8 @@ module.exports = ({outputs, timelock, utxos, version}) => {
     if (!isHex(script)) {
       throw new Error('ExpectedHexOutputScriptForNewPsbtOutput');
     }
+
+    return;
   });
 
   const tokens = outputs.reduce((sum, output) => sum + output.tokens, 0);
@@ -78,6 +82,8 @@ module.exports = ({outputs, timelock, utxos, version}) => {
     if (!utxo || !isUint32(utxo.vout)) {
       throw new Error('ExpectedOutputIndexNumberForNewPsbtUtxo');
     }
+
+    return;
   });
 
   // A transaction id is exactly 64 hex characters
@@ -85,6 +91,8 @@ module.exports = ({outputs, timelock, utxos, version}) => {
     if (!isTxId(id)) {
       throw new Error('ExpectedTransactionIdHexStringForNewPsbtUtxo');
     }
+
+    return;
   });
 
   // An outpoint can only be spent once
@@ -103,6 +111,8 @@ module.exports = ({outputs, timelock, utxos, version}) => {
     if (sequence !== undefined && !isUint32(sequence)) {
       throw new Error('ExpectedValidSequenceNumberForNewPsbtUtxo');
     }
+
+    return;
   });
 
   if (timelock !== undefined && !isUint32(timelock)) {
