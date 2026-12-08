@@ -1,5 +1,10 @@
 # Versions
 
+## 8.0.1
+
+- `signPsbt` rejects SIGHASH_SINGLE for a version 0 witness input without an
+    output at its index, which would sign no outputs
+
 ## 8.0.0
 
 - `signPsbt` and `finalizePsbt` handle taproot leaf scripts that are

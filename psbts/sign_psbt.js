@@ -323,8 +323,8 @@ module.exports = args => {
     }
 
     // Without an output at its index, a legacy input would sign the number 1
-    // for one output, a signature that other transactions could use too
-    if (!spend.is_witness && isSingle(sighash) && !transaction.outputs[vin]) {
+    // and a witness input would sign no outputs, so any outputs could be used
+    if (isSingle(sighash) && !transaction.outputs[vin]) {
       throw new Error('ExpectedOutputForInputSigningWithSigHashSingle');
     }
 

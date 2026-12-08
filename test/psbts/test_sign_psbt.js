@@ -237,6 +237,26 @@ const tests = {
     err: 'ExpectedOutputForInputSigningWithSigHashSingle',
     msg: 'A legacy single sighash without a matching output is rejected',
   },
+  a_witness_single_sighash_without_an_output_is_rejected: {
+    args: {
+      allowed_sighash_types: [3],
+      network: 'testnet',
+      psbt: '70736274ff0100680200000002a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a80000000000ffffffffa9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a90000000000ffffffff010000000000000000036a01aa0000000000000103040300000001011fa0860100000000001600149c4942a9f2efe4fb66fb2021c8e1b5e03b257cba0000',
+      signing_keys: ['cP53pDbR5WtAD8dYAW9hhTjuvvTVaEiQBdrz9XPrgLBeRFiyCbQr'],
+    },
+    err: 'ExpectedOutputForInputSigningWithSigHashSingle',
+    msg: 'A witness single sighash without a matching output is rejected',
+  },
+  a_witness_single_anyone_can_pay_sighash_without_an_output_is_rejected: {
+    args: {
+      allowed_sighash_types: [131],
+      network: 'testnet',
+      psbt: '70736274ff0100680200000002a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a80000000000ffffffffa9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a90000000000ffffffff010000000000000000036a01aa0000000000000103048300000001011fa0860100000000001600149c4942a9f2efe4fb66fb2021c8e1b5e03b257cba0000',
+      signing_keys: ['cP53pDbR5WtAD8dYAW9hhTjuvvTVaEiQBdrz9XPrgLBeRFiyCbQr'],
+    },
+    err: 'ExpectedOutputForInputSigningWithSigHashSingle',
+    msg: 'A witness single sighash for only its input needs an output too',
+  },
   the_sighash_type_is_used_to_sign_and_to_encode: {
     args: {
       allowed_sighash_types: [2, 129, 131],
