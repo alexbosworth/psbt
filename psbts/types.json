@@ -53,6 +53,7 @@
   },
   "output": {
     "bip32_derivation": "02",
+    "dnssec_proof": "35",
     "proprietary": "fc",
     "redeem_script": "00",
     "tap_bip32_derivation": "07",

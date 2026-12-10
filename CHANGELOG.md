@@ -1,5 +1,17 @@
 # Versions
 
+## 9.0.0
+
+- `decodePsbt` returns BIP 353 DNSSEC proofs of outputs as `dnssec_proof`
+
+### Breaking Changes
+
+- BIP 353 DNSSEC proofs with key data, an invalid name, or records that
+    don't fit within the proof are rejected, and are no longer returned as
+    unrecognized attributes
+- `combinePsbts` sorts keys, so they serialize in the same order whatever
+    the order of the PSBTs
+
 ## 8.0.1
 
 - `signPsbt` rejects SIGHASH_SINGLE for a version 0 witness input without an

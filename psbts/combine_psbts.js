@@ -1,6 +1,7 @@
 const {checkInputSighashTypes} = require('./../checks');
 const decodePsbt = require('./decode_psbt');
 const encodePsbt = require('./encode_psbt');
+const {hash160} = require('./../spends');
 const {isValidInputSignature} = require('./../spends');
 const {legacyTransactionComponents} = require('./../transactions');
 const psbtSections = require('./psbt_sections');
@@ -12,6 +13,7 @@ const types = require('./types');
 const {witnessSharedHashes} = require('./../sighash');
 
 const bufferAsHex = buffer => buffer.toString('hex');
+const {compare} = Buffer;
 const globalSectionsCount = 1;
 const {isArray} = Array;
 const notFound = -1;
@@ -204,16 +206,35 @@ module.exports = ({psbts}) => {
   sections.forEach((section, i) => {
     const order = types.order[kinds[i]];
 
+    // Partial signatures sort by key hash, as Bitcoin Core orders them
+    const sortKeyOf = type => {
+      if (kinds[i] !== 'input') {
+        return type;
+      }
+
+      if (typeOfKey(type) !== types.input.partial_sig) {
+        return type;
+      }
+
+      return hash160({data: type.subarray(1)});
+    };
+
     // Kinds that are not in the standard order come after all of the others
     const ranked = section.pairs.map(pair => {
       const rank = order.indexOf(typeOfKey(pair.type));
 
-      return {pair, rank: rank === notFound ? order.length : rank};
+      return {
+        pair,
+        rank: rank === notFound ? order.length : rank,
+        sortKey: sortKeyOf(pair.type),
+      };
     });
 
-    const sorted = ranked.toSorted((a, b) => a.rank - b.rank);
+    // Pairs of the same kind are ordered by key, so PSBT order doesn't matter
+    const sorted = ranked.toSorted((a, b) => {
+      return a.rank - b.rank || compare(a.sortKey, b.sortKey);
+    });
 
-    // Pairs of the same kind keep the order that they were added in
     sorted.forEach(n => pairs.push(n.pair));
 
     return pairs.push({separator: true});

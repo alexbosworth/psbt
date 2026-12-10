@@ -8,6 +8,7 @@ const checkPreimage = require('./check_preimage');
 const checkProprietaryKey = require('./check_proprietary_key');
 const checkUpdateArguments = require('./check_update_arguments');
 const isLeafVersion = require('./is_leaf_version');
+const parseDnssecProof = require('./parse_dnssec_proof');
 const parseTaprootTree = require('./parse_taproot_tree');
 
 module.exports = {
@@ -21,5 +22,6 @@ module.exports = {
   checkProprietaryKey,
   checkUpdateArguments,
   isLeafVersion,
+  parseDnssecProof,
   parseTaprootTree,
 };

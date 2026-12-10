@@ -21,6 +21,7 @@ const {keyCodeByteLength} = require('./constants');
 const {legacyTransactionComponents} = require('./../transactions');
 const {maxCompactSize} = require('./constants');
 const musig2Entry = require('./musig2_entry');
+const {parseDnssecProof} = require('./../checks');
 const {parseTaprootTree} = require('./../checks');
 const {parseWitnessElements} = require('./../transactions');
 const {readCompactSize} = require('./../transactions');
@@ -62,6 +63,10 @@ const xOnlyKeyEnd = keyCodeByteLength + xOnlyKeyByteLength;
   version, global extended public keys and proprietary fields are checked and
   returned as unrecognized attributes. Hash preimages and MuSig2 fields are
   checked and returned with their keys and values.
+
+  A BIP 353 DNSSEC proof is checked to be a name and DNS records that fit
+  within the proof. What each record contains and the DNSSEC signatures are not
+  checked.
 
   A final script witness is returned as its length prefixed elements, without
   the count of elements that comes before them in the PSBT.
@@ -157,6 +162,10 @@ const xOnlyKeyEnd = keyCodeByteLength + xOnlyKeyByteLength;
         [path]: <BIP 32 Child/HardenedChild/Index Derivation Path String>
         public_key: <Public Key Hex String>
       }]
+      [dnssec_proof]: {
+        name: <BIP 353 Human-Readable Name String>
+        proof: <RFC 9102 DNSSEC Authentication Chain Hex String>
+      }
       [musig2_participants]: [{
         aggregate_key: <Aggregate Public Key Hex String>
         participant_keys: [<Participant Public Key Hex String>]
@@ -959,6 +968,15 @@ module.exports = ({psbt}) => {
         output.bip32_derivations = output.bip32_derivations || [];
 
         output.bip32_derivations.push(output.bip32_derivation);
+        break;
+
+      case types.output.dnssec_proof:
+        // The key must only contain the 1 byte type.
+        if (keyType.length > keyCodeByteLength) {
+          throw new Error('InvalidOutputDnssecProofTypeKey');
+        }
+
+        output.dnssec_proof = parseDnssecProof({value});
         break;
 
       case types.output.redeem_script:

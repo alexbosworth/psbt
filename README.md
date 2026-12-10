@@ -76,6 +76,10 @@ version, global extended public keys and proprietary fields are checked and
 returned as unrecognized attributes. Hash preimages and MuSig2 fields are
 checked and returned with their keys and values.
 
+A BIP 353 DNSSEC proof is checked to be a name and DNS records that fit
+within the proof. What each record contains and the DNSSEC signatures are not
+checked.
+
 A final script witness is returned as its length prefixed elements, without
 the count of elements that comes before them in the PSBT.
 
@@ -170,6 +174,10 @@ the count of elements that comes before them in the PSBT.
           [path]: <BIP 32 Child/HardenedChild/Index Derivation Path String>
           public_key: <Public Key Hex String>
         }]
+        [dnssec_proof]: {
+          name: <BIP 353 Human-Readable Name String>
+          proof: <RFC 9102 DNSSEC Authentication Chain Hex String>
+        }
         [musig2_participants]: [{
           aggregate_key: <Aggregate Public Key Hex String>
           participant_keys: [<Participant Public Key Hex String>]
