@@ -11,6 +11,9 @@
     "bip32_derivation": "06",
     "final_scriptsig": "07",
     "final_scriptwitness": "08",
+    "musig2_partial_sig": "1c",
+    "musig2_participant_pubkeys": "1a",
+    "musig2_pub_nonce": "1b",
     "non_witness_utxo": "00",
     "partial_sig": "02",
     "proprietary": "fc",
@@ -47,13 +50,14 @@
     "global": ["00", "01", "fb"],
     "input": [
       "00", "01", "02", "03", "04", "05", "06", "0a", "0b", "0c", "0d",
-      "13", "14", "15", "16", "17", "18", "07", "08"
+      "13", "14", "15", "16", "17", "18", "1a", "1b", "1c", "07", "08"
     ],
-    "output": ["00", "01", "02", "05", "06", "07"]
+    "output": ["00", "01", "02", "05", "06", "07", "08"]
   },
   "output": {
     "bip32_derivation": "02",
     "dnssec_proof": "35",
+    "musig2_participant_pubkeys": "08",
     "proprietary": "fc",
     "redeem_script": "00",
     "tap_bip32_derivation": "07",

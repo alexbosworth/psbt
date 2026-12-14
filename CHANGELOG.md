@@ -1,5 +1,20 @@
 # Versions
 
+## 9.1.0
+
+- `finalizePsbt` aggregates BIP 373 MuSig2 partial signatures into taproot
+    key spend and script spend signatures
+- `musig2Sessions`: Add method to get the BIP 373 MuSig2 signing sessions of
+    a PSBT, to sign them with another MuSig2 signer
+- `signPsbt` signs taproot inputs with BIP 327 MuSig2 when signing keys are
+    BIP 373 participants that can sign without keeping a secret nonce: as the
+    last participant to add a nonce, or as every participant left
+- `signPsbt` signs, and `finalizePsbt` aggregates signatures, for keys
+    derived from a MuSig2 aggregate key with BIP 328
+- `updatePsbt` adds MuSig2 participants with `musig2_participants`, public
+    nonces with `musig2_public_nonces` and partial signatures with
+    `musig2_partial_signatures`
+
 ## 9.0.0
 
 - `decodePsbt` returns BIP 353 DNSSEC proofs of outputs as `dnssec_proof`

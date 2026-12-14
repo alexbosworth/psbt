@@ -13,3 +13,21 @@ of BIP 353, split into their name and proof. They are from the bitcoin/bips
 repository at commit 0eb2775bd8fffe05fabc61a6a263db0f9f503a1a, where BIP 353
 is licensed CC0-1.0. Two of them are invalid BIP 353 proofs, but every one is
 well formed.
+
+These files are from the bitcoin/bips repository at commit
+c1adae92e056679a24d0849d46a9909e5f3cbf93:
+
+- `bip327_*_vectors.json`: the BIP 327 MuSig2 test vectors, copied unchanged
+    from `bip-0327/vectors/`, where BIP 327 is licensed BSD-3-Clause
+- `bip328_vectors.json`: the BIP 328 MuSig2 aggregate key derivation test
+    vectors, copied unchanged from `bip-0328/vectors.json`, where BIP 328 is
+    licensed CC0-1.0
+- `bip373_psbts.json`: the BIP 373 MuSig2 PSBT test vectors, with the
+    participant keys that they use, taken from the text of BIP 373, which is
+    licensed CC0-1.0
+- `bip390_musig_descriptors.json`: the BIP 390 `musig()` descriptor test
+    vectors and the scripts that they produce, taken from the text of BIP 390,
+    which is licensed CC0-1.0
+
+The BIP 32 test vectors in `test/bip32/test_derive_public_key.js` are from
+BIP 32, which is licensed CC0-1.0.

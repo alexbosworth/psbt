@@ -5,7 +5,8 @@ const {xOnlyPointFromScalar} = require('tiny-secp256k1');
 
 const taprootTweak = require('./../utxos/taproot_tweak');
 
-const bytesAsHex = bytes => Buffer.from(bytes).toString('hex');
+const bytesAsHex = bytes => from(bytes).toString('hex');
+const {from} = Buffer;
 const isOddKey = publicKey => publicKey[0] === 3;
 
 /** Tweak an internal private key to get the private key of its taproot output
@@ -37,8 +38,16 @@ module.exports = ({merkle_root, private_key}) => {
 
   const tweaked = privateAdd(key, tweak);
 
-  return {
-    output_key: bytesAsHex(xOnlyPointFromScalar(tweaked)),
-    private_key: Buffer.from(tweaked),
-  };
+  const tweakedKey = from(tweaked);
+
+  // The negated and tweaked keys made here are wiped once they are copied
+  if (key !== private_key) {
+    key.fill(0);
+  }
+
+  const outputKey = bytesAsHex(xOnlyPointFromScalar(tweaked));
+
+  tweaked.fill(0);
+
+  return {output_key: outputKey, private_key: tweakedKey};
 };

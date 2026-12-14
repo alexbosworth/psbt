@@ -4,11 +4,13 @@ const {componentsOfTransaction} = require('@alexbosworth/blockchain');
 const {numberAsCompactInt} = require('@alexbosworth/blockchain');
 const {scriptAsScriptElements} = require('@alexbosworth/blockchain');
 
+const {aggregateKeys} = require('./../musig2');
 const {bip32Path} = require('./../bip32');
 const {checkInputSighashTypes} = require('./../checks');
 const {checkUpdateArguments} = require('./../checks');
 const {compressedKeyByteLength} = require('./constants');
 const decodePsbt = require('./decode_psbt');
+const globalXpubChainCodes = require('./global_xpub_chain_codes');
 const {encodeDerivations} = require('./../bip32');
 const encodePsbt = require('./encode_psbt');
 const {hash160} = require('./../spends');
@@ -18,6 +20,8 @@ const {isWitnessProgram} = require('./../utxos');
 const {legacyTransactionComponents} = require('./../transactions');
 const {matchingDerivations} = require('./../spends');
 const mergePairs = require('./merge_pairs');
+const {mergedKeyOrigins} = require('./../spends');
+const {musig2ParticipantFields} = require('./../spends');
 const {paidScripts} = require('./../spends');
 const {preimageHash} = require('./../spends');
 const psbtSections = require('./psbt_sections');
@@ -36,6 +40,7 @@ const {xOnlyKeyByteLength} = require('./constants');
 const {alloc} = Buffer;
 const asElements = script => scriptAsScriptElements({script}).elements || [];
 const bufferAsHex = buffer => buffer.toString('hex');
+const byKey = (a, b) => bufferAsHex(a.type) < bufferAsHex(b.type) ? -1 : 1;
 const byPublicKey = (a, b) => a.public_key < b.public_key ? -1 : 1;
 const {concat} = Buffer;
 const encode = number => numberAsCompactInt({number}).encoded;
@@ -43,6 +48,7 @@ const {from} = Buffer;
 const hexAsBuffer = hex => from(hex, 'hex');
 const {isBuffer} = Buffer;
 const key = (type, data) => concat([from(type, 'hex'), data]);
+const lower = hex => hex.toLowerCase();
 const preimageTypes = Object.keys(types.preimage_hash_functions);
 const scriptOf = hex => hex === undefined ? hex : from(hex, 'hex');
 const sha256 = data => createHash('sha256').update(data).digest();
@@ -70,6 +76,13 @@ const sha256 = data => createHash('sha256').update(data).digest();
   A preimage is added to its input keyed by its hash, made with its hash
   function: hash160, hash256, ripemd160 or sha256.
 
+  MuSig2 participants are added to the taproot inputs and outputs that use
+  their aggregate key, or a BIP 328 key derived from it with a supplied
+  derivation, as BIP 373 describes. Global xpubs of an aggregate key give the
+  chain codes to derive with in place of the BIP 328 chain code. An aggregate
+  key is also added as the internal key of an output without scripts. MuSig2
+  nonces and partial signatures are added to their input.
+
   A supplied funding transaction is added as the witness UTXO of a witness
   output, and as the full transaction of a legacy or version 0 witness output,
   so that signers can check the amount being spent.
@@ -92,6 +105,23 @@ const sha256 = data => createHash('sha256').update(data).digest();
       fingerprint: <BIP 32 Fingerprint of Parent's Key Hex String>
       [path]: <BIP 32 Derivation Path String>
       public_key: <Public Key Hex String>
+    }]
+    [musig2_partial_signatures]: [{
+      aggregate_key: <Aggregate Compressed Public Key Hex String>
+      [leaf_hash]: <Taproot Leaf Hash Hex String>
+      partial_signature: <Partial Signature Hex String>
+      participant_key: <Participant Compressed Public Key Hex String>
+      vin: <Input Index Number>
+    }]
+    [musig2_participants]: [{
+      participant_keys: [<Participant Compressed Public Key Hex String>]
+    }]
+    [musig2_public_nonces]: [{
+      aggregate_key: <Aggregate Compressed Public Key Hex String>
+      [leaf_hash]: <Taproot Leaf Hash Hex String>
+      participant_key: <Participant Compressed Public Key Hex String>
+      public_nonce: <Public Nonce Hex String>
+      vin: <Input Index Number>
     }]
     [preimages]: [{
       hash_function: <Hash Function Name String>
@@ -143,7 +173,29 @@ module.exports = args => {
     throw new Error('ExpectedPsbtToUpdate');
   }
 
+  const hasAttributes = !!(args.additional_attributes || []).length;
+  const hasParticipants = !!(args.musig2_participants || []).length;
+
+  // Raw taproot fields are merged last, so MuSig2 participants are found in
+  // a second update that sees them, and then the raw fields are set over it
+  if (hasAttributes && hasParticipants) {
+    const updated = module.exports({...args, musig2_participants: undefined});
+
+    const withParticipants = module.exports({
+      bip32_derivations: args.bip32_derivations,
+      musig2_participants: args.musig2_participants,
+      psbt: updated.psbt,
+    });
+
+    return module.exports({
+      additional_attributes: args.additional_attributes,
+      psbt: withParticipants.psbt,
+    });
+  }
+
   const decoded = decodePsbt({psbt: args.psbt});
+
+  const {chain_codes} = globalXpubChainCodes(decoded);
   const derivations = new Map();
   const fundings = new Map();
   const globalAttributes = [];
@@ -170,6 +222,7 @@ module.exports = args => {
   checkUpdateArguments({transaction: tx, update: args});
 
   const inputAttributes = tx.inputs.map(() => []);
+  const musig2Fields = tx.inputs.map(() => []);
   const inputPairs = maps.slice(0, tx.inputs.length);
   const outputAttributes = tx.outputs.map(() => []);
   const outputPairs = maps.slice(tx.inputs.length);
@@ -241,6 +294,45 @@ module.exports = args => {
   // Group signatures by the input that they sign
   (args.signatures || []).forEach(n => signatures[n.vin].push(n));
 
+  // The participants of each MuSig2 aggregate key are aggregated once
+  const aggregates = (args.musig2_participants || []).map(participants => {
+    const keys = participants.participant_keys.map(lower);
+
+    try {
+      const {point} = aggregateKeys({
+        public_keys: keys.map(hexAsBuffer),
+        tweaks: [],
+      });
+
+      return {aggregate_key: bufferAsHex(point), participant_keys: keys};
+    } catch (err) {
+      throw new Error('ExpectedValidMusig2ParticipantKeysToUpdatePsbt');
+    }
+  });
+
+  // MuSig2 nonces and partial signatures are keyed by their keys and leaf
+  const musig2Key = n => concat([
+    hexAsBuffer(n.participant_key),
+    hexAsBuffer(n.aggregate_key),
+    hexAsBuffer(n.leaf_hash || ''),
+  ]);
+
+  // Group MuSig2 public nonces by the input that they are for
+  (args.musig2_public_nonces || []).forEach(n => {
+    return musig2Fields[n.vin].push({
+      type: key(types.input.musig2_pub_nonce, musig2Key(n)),
+      value: hexAsBuffer(n.public_nonce),
+    });
+  });
+
+  // Group MuSig2 partial signatures by the input that they sign
+  (args.musig2_partial_signatures || []).forEach(n => {
+    return musig2Fields[n.vin].push({
+      type: key(types.input.musig2_partial_sig, musig2Key(n)),
+      value: hexAsBuffer(n.partial_signature),
+    });
+  });
+
   // Index taproot inputs by the input that they are for
   (args.taproot_inputs || []).forEach(n => taprootInputs.set(n.vin, n));
 
@@ -283,8 +375,10 @@ module.exports = args => {
 
   const hasScripts = !!redeems.size || !!witnesses.size;
 
+  const hasTaprootFields = !!taprootInputs.size || !!aggregates.length;
+
   // Derivations, scripts and taproot fields are matched to spent outputs
-  const isMatching = !!derivations.size || hasScripts || !!taprootInputs.size;
+  const isMatching = !!derivations.size || hasScripts || hasTaprootFields;
 
   // Full funding transactions already in the PSBT are parsed once each
   decoded.inputs.forEach((input, vin) => {
@@ -407,6 +501,15 @@ module.exports = args => {
       }
 
       return keySpendKeys.set(output_key, public_key);
+    });
+
+    // An aggregate key can be the internal key of an output without scripts
+    aggregates.forEach(({aggregate_key}) => {
+      const internalKey = aggregate_key.slice(2);
+
+      const {output_key} = taprootCommitment({internal_key: internalKey});
+
+      return keySpendKeys.set(output_key, internalKey);
     });
   }
 
@@ -546,8 +649,26 @@ module.exports = args => {
       });
     });
 
+    const input = decoded.inputs[vin];
+
+    const musig2 = musig2ParticipantFields({
+      chain_codes,
+      aggregates: !!update.output_key ? aggregates : [],
+      derivations: taprootDerivations,
+      internal_key: taproot.internal_key || input.taproot_internal_key,
+      leaves: [...(input.taproot_leaf_scripts || []), ...taproot.leaf_scripts],
+      origins: [...(input.bip32_derivations || []), ...taproot.derivations],
+      output_key: update.output_key,
+    });
+
+    const {derivations: keyOrigins} = mergedKeyOrigins({
+      added: musig2.origins,
+      existing: input.bip32_derivations || [],
+      origins: taproot.derivations,
+    });
+
     const {taproot: inputOrigins} = encodeDerivations({
-      bip32_derivations: taproot.derivations.toSorted(byPublicKey),
+      bip32_derivations: keyOrigins.toSorted(byPublicKey),
     });
 
     // Taproot key origins for this input, in order of public key
@@ -557,6 +678,19 @@ module.exports = args => {
         value: hexAsBuffer(n.value),
       });
     });
+
+    const participantPairs = musig2.participants.map(n => ({
+      type: key(
+        types.input.musig2_participant_pubkeys,
+        hexAsBuffer(n.aggregate_key)
+      ),
+      value: concat(n.participant_keys.map(hexAsBuffer)),
+    }));
+
+    // MuSig2 participants, nonces and partial signatures, in order of key
+    [...participantPairs, ...musig2Fields[vin]]
+      .toSorted(byKey)
+      .forEach(pair => values.push(pair));
 
     // The new values are set over the existing pairs of the input
     const {section} = mergePairs({
@@ -677,8 +811,24 @@ module.exports = args => {
       leaves: records.taproot_script_tree || [],
     });
 
+    const musig2 = musig2ParticipantFields({
+      chain_codes,
+      aggregates: !!output_key ? aggregates : [],
+      derivations: taprootDerivations,
+      internal_key: records.taproot_internal_key || foundKey,
+      leaves: records.taproot_script_tree || [],
+      origins: [...(records.bip32_derivations || []), ...origins],
+      output_key,
+    });
+
+    const {derivations: keyOrigins} = mergedKeyOrigins({
+      origins,
+      added: musig2.origins,
+      existing: records.bip32_derivations || [],
+    });
+
     const {taproot: outputOrigins} = encodeDerivations({
-      bip32_derivations: origins.toSorted(byPublicKey),
+      bip32_derivations: keyOrigins.toSorted(byPublicKey),
     });
 
     // Taproot key origins for this output, in order of public key
@@ -688,6 +838,18 @@ module.exports = args => {
         value: hexAsBuffer(n.value),
       });
     });
+
+    // MuSig2 participants of the aggregate keys that the output uses
+    musig2.participants
+      .map(n => ({
+        type: key(
+          types.output.musig2_participant_pubkeys,
+          hexAsBuffer(n.aggregate_key)
+        ),
+        value: concat(n.participant_keys.map(hexAsBuffer)),
+      }))
+      .toSorted(byKey)
+      .forEach(pair => values.push(pair));
 
     const {section} = mergePairs({
       order: types.order.output,

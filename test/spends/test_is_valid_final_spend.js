@@ -821,6 +821,11 @@ const tests = {
     msg: 'A P2SH scriptSig with OP_RESERVED fails when it runs',
     result: false,
   },
+  a_p2sh_script_sig_without_elements_is_invalid: {
+    args: {...p2shSpend({redeem: '51'}), script_sig: ''},
+    msg: 'A P2SH scriptSig that pushes nothing has no redeem script',
+    result: false,
+  },
   an_empty_redeem_script_leaving_an_empty_stack_is_invalid: {
     args: p2shSpend({redeem: ''}),
     msg: 'An empty P2SH redeem script that leaves an empty stack is invalid',

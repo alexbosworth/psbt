@@ -356,6 +356,9 @@ checked the same way as the final scripts of a transaction being extracted.
 A P2SH redeem script can be at most 520 bytes, the most that a scriptSig
 can push. Witness scripts are not limited this way.
 
+BIP 373 MuSig2 partial signatures are checked and aggregated into taproot
+signatures once every participant has signed.
+
 Final inputs keep their UTXO and the fields not used for signing, such as
 unknown and proprietary fields.
 
@@ -374,6 +377,51 @@ from being finalized.
     @returns
     {
       psbt: <BIP 174 Encoded PSBT Hex String>
+    }
+
+### musig2Sessions
+
+Get the BIP 373 MuSig2 signing sessions of the inputs of a PSBT
+
+A session has what a MuSig2 signer needs to make a nonce and a partial
+signature, which are then added with updatePsbt. Signed sessions are left
+out.
+
+Sighash types and the fee are checked as signPsbt checks them.
+
+    {
+      [allowed_sighash_types]: [<Also Allow Signing With Sighash Type Number>]
+      [max_fee_tokens_per_vbyte]: <Maximum Fee Tokens Per Virtual Byte Number>
+      psbt: <BIP 174 Encoded PSBT Hex String>
+    }
+
+    @throws
+    <Get MuSig2 Sessions Error>
+
+    @returns
+    {
+      sessions: [{
+        aggregate_key: <Tweaked Aggregate Compressed Public Key Hex String>
+        is_internal_key: <Signs as the Internal Key With a Taproot Tweak Bool>
+        [leaf_hash]: <Spent Taproot Leaf Hash Hex String>
+        message: <Signature Hash to Sign Hex String>
+        partial_signatures: [{
+          partial_signature: <Partial Signature Hex String>
+          participant_key: <Participant Compressed Public Key Hex String>
+        }]
+        participant_keys: [<Participant Compressed Public Key Hex String>]
+        public_key: <X Only Key That the Signature Signs For Hex String>
+        public_nonces: [{
+          participant_key: <Participant Compressed Public Key Hex String>
+          public_nonce: <Public Nonce Hex String>
+        }]
+        [root_hash]: <Script Tree Root Hash of the Taproot Tweak Hex String>
+        tweaks: [{
+          is_xonly: <Tweak Is X Only Bool>
+          tweak: <Tweak Hex String>
+        }]
+        vin: <Input Index Number>
+      }]
     }
 
 ### signPsbt
@@ -403,6 +451,11 @@ they encode one byte shorter. Taproot signatures are made with new random
 data each time, as BIP 340 advises, so signing again gives another signature.
 
 Version 0 witness inputs are only signed with compressed public keys.
+
+Taproot inputs are signed with BIP 327 MuSig2 when signing keys are BIP
+373 participants that can sign without keeping a secret nonce: when every
+other participant has a nonce, or the signing keys are every participant.
+Other signers get their sessions with musig2Sessions to sign elsewhere.
 
 Legacy inputs need their full previous transaction and witness inputs need a
 UTXO to be signed. A taproot signature that signs every input needs the
@@ -530,6 +583,13 @@ of their control blocks when these are not otherwise known.
 A preimage is added to its input keyed by its hash, made with its hash
 function: hash160, hash256, ripemd160 or sha256.
 
+MuSig2 participants are added to the taproot inputs and outputs that use their
+aggregate key, or a BIP 328 key derived from it with a supplied derivation, as
+BIP 373 describes. Global xpubs of an aggregate key give the chain codes to
+derive with in place of the BIP 328 chain code. An aggregate key is also added
+as the internal key of an output without scripts. MuSig2 nonces and partial
+signatures are added to their input.
+
 A supplied funding transaction is added as the witness UTXO of a witness
 output, and as the full transaction of a legacy or version 0 witness output,
 so that signers can check the amount being spent.
@@ -552,6 +612,23 @@ signatures do not set a sighash type.
         fingerprint: <BIP 32 Fingerprint of Parent's Key Hex String>
         [path]: <BIP 32 Derivation Path String>
         public_key: <Public Key Hex String>
+      }]
+      [musig2_partial_signatures]: [{
+        aggregate_key: <Aggregate Compressed Public Key Hex String>
+        [leaf_hash]: <Taproot Leaf Hash Hex String>
+        partial_signature: <Partial Signature Hex String>
+        participant_key: <Participant Compressed Public Key Hex String>
+        vin: <Input Index Number>
+      }]
+      [musig2_participants]: [{
+        participant_keys: [<Participant Compressed Public Key Hex String>]
+      }]
+      [musig2_public_nonces]: [{
+        aggregate_key: <Aggregate Compressed Public Key Hex String>
+        [leaf_hash]: <Taproot Leaf Hash Hex String>
+        participant_key: <Participant Compressed Public Key Hex String>
+        public_nonce: <Public Nonce Hex String>
+        vin: <Input Index Number>
       }]
       [preimages]: [{
         hash_function: <Hash Function Name String>

@@ -1,6 +1,5 @@
 .DS_Store
 .env
-.nyc_output
 .vscode
 node_modules
 *~

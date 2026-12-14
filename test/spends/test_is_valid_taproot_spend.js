@@ -635,6 +635,11 @@ const tests = {
     msg: 'A k of n leaf script spend with more than k signatures is invalid',
     result: false,
   },
+  a_tapscript_pushing_past_the_stack_limit_is_invalid: {
+    args: leafSpend({script: '51', stack: Array(1000).fill('01')}),
+    msg: 'A tapscript that pushes its stack over 1,000 elements is invalid',
+    result: false,
+  },
   a_tapscript_that_only_pushes_true_is_valid: {
     args: leafSpend({script: '51', stack: []}),
     msg: 'A tapscript that only pushes one true element is valid',

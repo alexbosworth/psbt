@@ -3,23 +3,33 @@ const {pointFromScalar} = require('tiny-secp256k1');
 
 const {checkFeeRate} = require('./../checks');
 const decodePsbt = require('./decode_psbt');
+const globalXpubChainCodes = require('./global_xpub_chain_codes');
 const {defaultSigHashType} = require('./constants');
 const {ecdsaSigHashTypes} = require('./constants');
 const {encodeSignature} = require('./../signatures');
 const {hash160} = require('./../spends');
 const {inputSignatureHash} = require('./../sighash');
 const {inputSpend} = require('./../spends');
+const {isSignedMusig2Session} = require('./../spends');
 const {leafSigningKeys} = require('./../spends');
 const {legacyTransactionComponents} = require('./../transactions');
+const {musig2Contributions} = require('./../spends');
+const {musig2Signatures} = require('./../spends');
+const {musig2Spends} = require('./../spends');
 const {lowRSignature} = require('./../signatures');
 const networks = require('./networks');
 const {scriptSigningKeys} = require('./../spends');
+const {signableMusig2Sessions} = require('./../spends');
+const {signedMusig2Sessions} = require('./../spends');
 const {sigHashAnyoneCanPay} = require('./constants');
+const {defaultTapSigHashType} = require('./../signatures/constants');
 const {sigHashOutputTypeMask} = require('./constants');
 const {sigHashSingle} = require('./constants');
+const {tapSigHashTypes} = require('./constants');
 const {spentOutputs} = require('./../spends');
 const {taprootOutputKey} = require('./../utxos');
 const {taprootSharedHashes} = require('./../sighash');
+const {taprootSignatureHash} = require('./../sighash');
 const {taprootSignature} = require('./../spends');
 const {taprootSighashType} = require('./../signatures');
 const {taprootSigningKey} = require('./../spends');
@@ -37,85 +47,20 @@ const isAnyoneCanPay = hex => {
 
   return !!(hash_type & sigHashAnyoneCanPay);
 };
+const isOneInputSigHash = n => !!(n & sigHashAnyoneCanPay);
 const isSigningAll = n => !n || n === defaultSigHashType;
 const isSingle = n => (n & sigHashOutputTypeMask) === sigHashSingle;
+const isRepeated = keys => new Set(keys).size !== keys.length;
+const isTaprootSigHash = n => !n || tapSigHashTypes.includes(n);
 const signedBy = n => n.signature;
 const xOnlyOf = publicKey => publicKey.subarray(1, 33);
 
-/** Update a PSBT with signatures
-
-  Inputs are signed by the signing keys that their scripts pay to. A script
-  must pay to a public key, to a public key hash, or to a multisig of public
-  keys. Inputs with other scripts, finalized inputs, and keys that already
-  signed an input are skipped.
-
-  A taproot input gets a key spend signature from the key of its output, or
-  from its internal key tweaked with the merkle root of its script tree. A
-  signing key is also tried as the internal key of an output without a script
-  tree. When no signing key signs for the output key, leaf scripts get script
-  spend signatures from the signing keys that they check, when they are a
-  miniscript of keys, k of n keys, timelocks and hashlocks joined with and_v.
-  Taproot inputs without a sighash type are signed with the default sighash
-  type, and taproot inputs with a key spend signature are skipped.
-
-  Signatures commit to the whole transaction by default. Signing an input
-  whose sighash type is not SIGHASH_ALL, or the default of a taproot input,
-  fails unless that sighash type is allowed, as BIP 174 requires.
-
-  ECDSA signatures have a low R value, as Bitcoin Core makes them, so that
-  they encode one byte shorter. Taproot signatures are made with new random
-  data each time, as BIP 340 advises, so signing again gives another signature.
-
-  Version 0 witness inputs are only signed with compressed public keys.
-
-  Legacy inputs need their full previous transaction and witness inputs need a
-  UTXO to be signed. A taproot signature that signs every input needs the
-  UTXO of every input.
-
-  When every input has a UTXO, the fee is checked, and no signatures are
-  returned when the check fails: outputs cannot spend more than the inputs, and
-  the fee rate cannot be over the maximum fee rate, which is 25,000 tokens per
-  vbyte unless another maximum is given. A given maximum fee rate needs the
-  UTXO of every input.
-
-  A given maximum fee rate also needs the full previous transaction of each
-  input, unless every signature that this makes is a taproot signature of every
-  input. Other signatures, such as ECDSA signatures and taproot signatures with
-  SIGHASH_ANYONECANPAY, do not commit to the amount of every input, so a
-  witness UTXO alone could claim less than its input spends. The default
-  maximum fee rate only catches gross mistakes, such as a large input without
-  its change output, but it trusts the amount of a witness UTXO, so it does not
-  protect against a PSBT that misstates an amount. A maximum fee rate of
-  Infinity does not limit the fee.
-
-  The fee rate is measured with the size of the transaction without its
-  signatures, which is never more than its signed virtual size. With the
-  amounts that the PSBT gives, a signed transaction never pays over the maximum
-  fee rate, but a fee rate that is just within the maximum for the signed
-  transaction can be rejected: the measured fee rate is a little higher for
-  witness inputs, and up to a few times higher for legacy inputs.
-
-  The network is bitcoin, regtest, signet, testnet, or testnet4. An
-  unrecognized network name is taken to be the bitcoin network.
-
-  {
-    [allowed_sighash_types]: [<Also Allow Signing With Sighash Type Number>]
-    [max_fee_tokens_per_vbyte]: <Maximum Fee Tokens Per Virtual Byte Number>
-    network: <Network Name String>
-    psbt: <BIP 174 Encoded PSBT Hex String>
-    signing_keys: [<WIF Encoded Private Key String>]
-  }
-
-  @throws
-  <Sign PSBT Error>
-
-  @returns
-  {
-    psbt: <BIP 174 Encoded PSBT Hex String>
-  }
-*/
-module.exports = args => {
+// Sign with signing keys, adding each private key made to the secrets
+const signWithKeys = ({args, secrets}) => {
   const keys = new Map();
+  const musig2Nonces = [];
+  const musig2Signed = [];
+  const musig2Partials = [];
   const signatures = [];
   const taprootKeys = new Map();
   const taprootSignatures = [];
@@ -148,6 +93,8 @@ module.exports = args => {
       public_key: Buffer.from(point),
     };
 
+    secrets.push(key.private_key);
+
     keys.set(bufferAsHex(key.public_key), key);
     keys.set(bufferAsHex(hash160({data: key.public_key})), key);
 
@@ -158,6 +105,8 @@ module.exports = args => {
   });
 
   const decoded = decodePsbt({psbt: args.psbt});
+
+  const {chain_codes} = globalXpubChainCodes(decoded);
 
   // The unsigned transaction is parsed once for all of the inputs
   const transaction = legacyTransactionComponents({
@@ -183,6 +132,8 @@ module.exports = args => {
   if (!!outputKeys.find(n => !!n.output_key)) {
     taprootKeys.forEach(key => {
       const tweaked = taprootTweakedKey({private_key: key.private_key});
+
+      secrets.push(tweaked.private_key);
 
       return tweakedKeys.set(tweaked.output_key, tweaked);
     });
@@ -239,13 +190,8 @@ module.exports = args => {
         keys: taprootKeys,
       });
 
-      // Exit early when no leaf script checks a signing key
-      if (!leafKeys.length) {
-        return;
-      }
-
       // The sighash type of the input has to be allowed to sign the input
-      if (!isAllowed(input.sighash_type)) {
+      if (!!leafKeys.length && !isAllowed(input.sighash_type)) {
         throw new Error('ExpectedAllowedSigHashTypeToSignInput');
       }
 
@@ -268,9 +214,125 @@ module.exports = args => {
         };
       });
 
+      const repeated = (input.musig2_participants || []).find(n => {
+        const signs = n.participant_keys.some(key => keys.has(key));
+
+        return signs && isRepeated(n.participant_keys);
+      });
+
+      // PSBT fields are keyed by participant, so a key cannot sign twice
+      if (!!repeated) {
+        throw new Error('UnsupportedRepeatedMusig2ParticipantKey');
+      }
+
+      const {sessions} = musig2Spends({chain_codes, input, output_key});
+
+      // A MuSig2 signature hash is only calculated for a session that needs it
+      const withMessage = session => {
+        const hasSigHash = input.sighash_type !== undefined;
+
+        const {hash} = taprootSignatureHash({
+          vin,
+          hashes: taprootHashes,
+          leaf_hash: session.leaf_hash,
+          parts,
+          sighash: hasSigHash ? input.sighash_type : defaultTapSigHashType,
+          spent: spent[vin],
+        });
+
+        return {...session, message: hash};
+      };
+
+      // Sessions that signing keys sign now, without keeping a secret nonce
+      const signing = signableMusig2Sessions({input, keys, sessions}).sessions;
+
+      // The sighash type of the input has to be allowed to sign the input
+      if (!!signing.length && !isAllowed(input.sighash_type)) {
+        throw new Error('ExpectedAllowedSigHashTypeToSignInput');
+      }
+
+      // A sighash type taproot does not define makes an invalid signature
+      if (!!signing.length && !isTaprootSigHash(input.sighash_type)) {
+        throw new Error('UnsupportedSigHashTypeToSign');
+      }
+
+      const contributions = musig2Contributions({
+        input,
+        keys,
+        sessions: signing.map(withMessage),
+      });
+
+      contributions.public_nonces.forEach(n => {
+        return musig2Nonces.push({...n, vin});
+      });
+
+      contributions.partial_signatures.forEach(n => {
+        return musig2Partials.push({...n, vin});
+      });
+
+      const hasNonces = !!contributions.public_nonces.length;
+      const hasPartials = !!contributions.partial_signatures.length;
+
+      // A nonce or partial signature is for a signature of the sighash type
+      if (hasNonces || hasPartials) {
+        musig2Signed.push(input.sighash_type);
+      }
+
+      // The partial signatures made here are aggregated with the others
+      const signed = {
+        ...input,
+        musig2_partial_signatures: [
+          ...(input.musig2_partial_signatures || []),
+          ...contributions.partial_signatures,
+        ],
+        musig2_public_nonces: [
+          ...(input.musig2_public_nonces || []),
+          ...contributions.public_nonces,
+        ],
+        taproot_script_signatures: [
+          ...(input.taproot_script_signatures || []),
+          ...scriptSignatures,
+        ],
+      };
+
+      // Sessions where every participant has a partial signature
+      const complete = signedMusig2Sessions({sessions, input: signed});
+
+      // A session that already has its signature is not hashed again, since
+      // its sighash can need outputs that this signer does not know
+      const unsigned = complete.sessions.filter(session => {
+        return !isSignedMusig2Session({input, session});
+      });
+
+      // A session whose sighash this signer can't hash is left to finalize,
+      // like a default sighash with another input's spent output unknown
+      const hashed = unsigned.map(session => {
+        try {
+          return withMessage(session);
+        } catch (err) {
+          return null;
+        }
+      });
+
+      const aggregated = musig2Signatures({
+        input: signed,
+        sessions: hashed.filter(n => !!n),
+      });
+
+      const allScriptSignatures = [
+        ...scriptSignatures,
+        ...aggregated.script_signatures,
+      ];
+
+      // Exit early when there are no signatures for the input
+      if (!aggregated.key_spend_sig && !allScriptSignatures.length) {
+        return;
+      }
+
       return taprootSignatures.push({
         vin,
-        script_signatures: scriptSignatures,
+        key_spend_sig: aggregated.key_spend_sig,
+        script_signatures: allScriptSignatures,
       });
     }
 
@@ -362,8 +424,12 @@ module.exports = args => {
     return [n.key_spend_sig, ...(n.script_signatures || []).map(signedBy)];
   }).filter(n => !!n);
 
-  const hasTaprootSignatures = !!madeTaprootSignatures.length;
-  const isOfOneInput = !!madeTaprootSignatures.find(isAnyoneCanPay);
+  const hasTaprootSignatures = !!madeTaprootSignatures.length ||
+    !!musig2Signed.length;
+
+  // A signature of only its own input does not commit to the other amounts
+  const isOfOneInput = !!madeTaprootSignatures.find(isAnyoneCanPay) ||
+    !!musig2Signed.find(isOneInputSigHash);
 
   // When every signature made commits to every amount, wrong amounts fail
   const isAmountsSigned = hasTaprootSignatures && !isOfOneInput &&
@@ -381,7 +447,97 @@ module.exports = args => {
 
   return updatePsbt({
     signatures,
+    musig2_partial_signatures: musig2Partials,
+    musig2_public_nonces: musig2Nonces,
     psbt: args.psbt,
     taproot_inputs: taprootSignatures,
   });
+};
+
+/** Update a PSBT with signatures
+
+  Inputs are signed by the signing keys that their scripts pay to. A script
+  must pay to a public key, to a public key hash, or to a multisig of public
+  keys. Inputs with other scripts, finalized inputs, and keys that already
+  signed an input are skipped.
+
+  A taproot input gets a key spend signature from the key of its output, or
+  from its internal key tweaked with the merkle root of its script tree. A
+  signing key is also tried as the internal key of an output without a script
+  tree. When no signing key signs for the output key, leaf scripts get script
+  spend signatures from the signing keys that they check, when they are a
+  miniscript of keys, k of n keys, timelocks and hashlocks joined with and_v.
+  Taproot inputs without a sighash type are signed with the default sighash
+  type, and taproot inputs with a key spend signature are skipped.
+
+  Signatures commit to the whole transaction by default. Signing an input
+  whose sighash type is not SIGHASH_ALL, or the default of a taproot input,
+  fails unless that sighash type is allowed, as BIP 174 requires.
+
+  ECDSA signatures have a low R value, as Bitcoin Core makes them, so that
+  they encode one byte shorter. Taproot signatures are made with new random
+  data each time, as BIP 340 advises, so signing again gives another signature.
+
+  Version 0 witness inputs are only signed with compressed public keys.
+
+  Taproot inputs are signed with BIP 327 MuSig2 when signing keys are BIP
+  373 participants that can sign without keeping a secret nonce: when every
+  other participant has a nonce, or the signing keys are every participant.
+  Other signers get their sessions with musig2Sessions to sign elsewhere.
+
+  Legacy inputs need their full previous transaction and witness inputs need a
+  UTXO to be signed. A taproot signature that signs every input needs the
+  UTXO of every input.
+
+  When every input has a UTXO, the fee is checked, and no signatures are
+  returned when the check fails: outputs cannot spend more than the inputs, and
+  the fee rate cannot be over the maximum fee rate, which is 25,000 tokens per
+  vbyte unless another maximum is given. A given maximum fee rate needs the
+  UTXO of every input.
+
+  A given maximum fee rate also needs the full previous transaction of each
+  input, unless every signature that this makes is a taproot signature of every
+  input. Other signatures, such as ECDSA signatures and taproot signatures with
+  SIGHASH_ANYONECANPAY, do not commit to the amount of every input, so a
+  witness UTXO alone could claim less than its input spends. The default
+  maximum fee rate only catches gross mistakes, such as a large input without
+  its change output, but it trusts the amount of a witness UTXO, so it does not
+  protect against a PSBT that misstates an amount. A maximum fee rate of
+  Infinity does not limit the fee.
+
+  The fee rate is measured with the size of the transaction without its
+  signatures, which is never more than its signed virtual size. With the
+  amounts that the PSBT gives, a signed transaction never pays over the maximum
+  fee rate, but a fee rate that is just within the maximum for the signed
+  transaction can be rejected: the measured fee rate is a little higher for
+  witness inputs, and up to a few times higher for legacy inputs.
+
+  The network is bitcoin, regtest, signet, testnet, or testnet4. An
+  unrecognized network name is taken to be the bitcoin network.
+
+  {
+    [allowed_sighash_types]: [<Also Allow Signing With Sighash Type Number>]
+    [max_fee_tokens_per_vbyte]: <Maximum Fee Tokens Per Virtual Byte Number>
+    network: <Network Name String>
+    psbt: <BIP 174 Encoded PSBT Hex String>
+    signing_keys: [<WIF Encoded Private Key String>]
+  }
+
+  @throws
+  <Sign PSBT Error>
+
+  @returns
+  {
+    psbt: <BIP 174 Encoded PSBT Hex String>
+  }
+*/
+module.exports = args => {
+  const secrets = [];
+
+  // Private keys are wiped once signing is done, whether or not it worked
+  try {
+    return signWithKeys({args, secrets});
+  } finally {
+    secrets.forEach(secret => secret.fill(0));
+  }
 };

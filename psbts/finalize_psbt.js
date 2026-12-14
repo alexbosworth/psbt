@@ -2,11 +2,46 @@ const decodePsbt = require('./decode_psbt');
 const encodePsbt = require('./encode_psbt');
 const {finalizeInputPairs} = require('./../spends');
 const {legacyTransactionComponents} = require('./../transactions');
+const musig2AggregatedInputs = require('./musig2_aggregated_inputs');
 const psbtSections = require('./psbt_sections');
 const {spentOutputs} = require('./../spends');
 const {taprootSharedHashes} = require('./../sighash');
 const {transactionParts} = require('./../sighash');
+const types = require('./types');
 const {witnessSharedHashes} = require('./../sighash');
+
+const bufferAsHex = buffer => buffer.toString('hex');
+const {from} = Buffer;
+const hexAsBuffer = hex => from(hex, 'hex');
+const scriptSigType = types.input.tap_script_sig;
+
+// Add aggregated MuSig2 signatures to the pairs of an input
+const withSignatures = ({pairs, signatures}) => {
+  // Exit early when there are no aggregated signatures for the input
+  if (!signatures) {
+    return pairs;
+  }
+
+  const keySpend = !signatures.key_spend_sig ? [] : [{
+    type: hexAsBuffer(types.input.tap_key_sig),
+    value: hexAsBuffer(signatures.key_spend_sig),
+  }];
+
+  // A script signature is keyed by its x-only key and then its leaf hash
+  const scriptSpends = signatures.script_signatures.map(n => ({
+    type: hexAsBuffer(`${scriptSigType}${n.public_key}${n.leaf_hash}`),
+    value: hexAsBuffer(n.signature),
+  }));
+
+  const added = [...keySpend, ...scriptSpends];
+
+  const addedTypes = added.map(n => bufferAsHex(n.type));
+
+  // An aggregated signature replaces an existing signature of the same key
+  const kept = pairs.filter(n => !addedTypes.includes(bufferAsHex(n.type)));
+
+  return [...kept, ...added];
+};
 
 /** Finalize the inputs of a PSBT
 
@@ -36,6 +71,9 @@ const {witnessSharedHashes} = require('./../sighash');
   A P2SH redeem script can be at most 520 bytes, the most that a scriptSig
   can push. Witness scripts are not limited this way.
 
+  BIP 373 MuSig2 partial signatures are checked and aggregated into taproot
+  signatures once every participant has signed.
+
   Final inputs keep their UTXO and the fields not used for signing, such as
   unknown and proprietary fields.
 
@@ -57,7 +95,16 @@ const {witnessSharedHashes} = require('./../sighash');
   }
 */
 module.exports = ({is_partial, psbt}) => {
-  const decoded = decodePsbt({psbt});
+  const signed = decodePsbt({psbt});
+
+  const hasPartials = !!signed.inputs.find(n => {
+    return !!n.musig2_partial_signatures;
+  });
+
+  // MuSig2 partial signatures are aggregated into signatures first
+  const musig2 = !hasPartials ? {aggregated: [], errors: []} :
+    musig2AggregatedInputs({signed});
+
   const pairs = [];
 
   const {sections} = psbtSections({psbt});
@@ -66,7 +113,7 @@ module.exports = ({is_partial, psbt}) => {
   const [globalPairs, ...maps] = sections;
 
   const transaction = legacyTransactionComponents({
-    transaction: decoded.unsigned_transaction,
+    transaction: signed.unsigned_transaction,
   });
 
   // The signed parts of the transaction are serialized once for all inputs
@@ -76,7 +123,7 @@ module.exports = ({is_partial, psbt}) => {
   const hashes = witnessSharedHashes({parts});
 
   // The outputs that inputs spend, parsing each previous transaction once
-  const {spent} = spentOutputs({transaction, inputs: decoded.inputs});
+  const {spent} = spentOutputs({transaction, inputs: signed.inputs});
 
   // The hashes that taproot signature hashes share are calculated once
   const taprootHashes = taprootSharedHashes({parts, spent});
@@ -89,13 +136,16 @@ module.exports = ({is_partial, psbt}) => {
   transaction.inputs.forEach((txIn, vin) => {
     let section = maps[vin];
 
+    // Aggregated MuSig2 signatures are only kept in a finalized input
+    const signatures = musig2.aggregated.find(n => n.vin === vin);
+
     // Each input is finalized for the output that it spends
     try {
       const finalized = finalizeInputPairs({
         hashes,
         parts,
         vin,
-        pairs: maps[vin],
+        pairs: withSignatures({signatures, pairs: maps[vin]}),
         spent: spent[vin],
         taproot_hashes: taprootHashes,
       });
@@ -104,7 +154,7 @@ module.exports = ({is_partial, psbt}) => {
     } catch (err) {
       // Inputs that cannot be finalized are left as they are when partial
       if (!is_partial) {
-        throw err;
+        throw musig2.errors[vin] || err;
       }
     }
 

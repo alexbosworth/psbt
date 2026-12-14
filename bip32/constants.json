@@ -2,10 +2,12 @@
   "bip32KeyByteLength": 4,
   "bip32KeyLimit": 2147483648,
   "bip32PathSeparator": "/",
+  "curveOrder": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141",
   "decBase": 10,
   "endianness": "le",
   "fingerprintByteLength": 4,
   "hardenedMarker": "'",
   "maxWitnessVersion": 16,
-  "minWitnessVersion": 0
+  "minWitnessVersion": 0,
+  "musig2ChainCode": "868087ca02a6f974c4598924c36b57762d32cb45717167e300622c7167e38965"
 }

@@ -10,12 +10,17 @@ const types = require('./../psbts/types');
 const hashFunctions = Object.values(types.preimage_hash_functions);
 const hexAsBuffer = hex => Buffer.from(hex, 'hex');
 const {isArray} = Array;
+const isCompressedKey = n => {
+  return typeof n === 'string' && /^0[23][0-9a-f]{64}$/i.test(n);
+};
 const isHash = n => typeof n === 'string' && /^[0-9a-f]{64}$/i.test(n);
 const isHex = n => typeof n === 'string' && /^(?:[0-9a-f]{2})*$/i.test(n);
 const isIndex = (n, count) => Number.isInteger(n) && n >= 0 && n < count;
+const isNonce = n => typeof n === 'string' && /^[0-9a-f]{132}$/i.test(n);
 const isTxId = isHash;
 const isUint32 = n => Number.isInteger(n) && n >= 0 && n <= maxUint32;
 const isXOnlyKey = isHash;
+const lower = hex => hex === undefined ? '' : hex.toLowerCase();
 
 // A control block is a base and then up to 128 hashes of its path
 const isControlBlockLength = n => {
@@ -50,6 +55,23 @@ const isControlBlockLength = n => {
         fingerprint: <BIP 32 Fingerprint of Parent's Key Hex String>
         [path]: <BIP 32 Derivation Path String>
         public_key: <Public Key Hex String>
+      }]
+      [musig2_partial_signatures]: [{
+        aggregate_key: <Aggregate Compressed Public Key Hex String>
+        [leaf_hash]: <Taproot Leaf Hash Hex String>
+        partial_signature: <Partial Signature Hex String>
+        participant_key: <Participant Compressed Public Key Hex String>
+        vin: <Input Index Number>
+      }]
+      [musig2_participants]: [{
+        participant_keys: [<Participant Compressed Public Key Hex String>]
+      }]
+      [musig2_public_nonces]: [{
+        aggregate_key: <Aggregate Compressed Public Key Hex String>
+        [leaf_hash]: <Taproot Leaf Hash Hex String>
+        participant_key: <Participant Compressed Public Key Hex String>
+        public_nonce: <Public Nonce Hex String>
+        vin: <Input Index Number>
       }]
       [preimages]: [{
         hash_function: <Hash Function Name String>
@@ -93,6 +115,8 @@ const isControlBlockLength = n => {
 */
 module.exports = ({transaction, update}) => {
   const derivationKeys = new Set();
+  const musig2Nonces = new Set();
+  const musig2Signatures = new Set();
   const inputsCount = transaction.inputs.length;
   const outputsCount = transaction.outputs.length;
   const sighashOutpoints = new Set();
@@ -103,6 +127,9 @@ module.exports = ({transaction, update}) => {
   const lists = [
     update.additional_attributes,
     update.bip32_derivations,
+    update.musig2_partial_signatures,
+    update.musig2_participants,
+    update.musig2_public_nonces,
     update.preimages,
     update.redeem_scripts,
     update.sighashes,
@@ -176,6 +203,88 @@ module.exports = ({transaction, update}) => {
     }
 
     derivationKeys.add(publicKey);
+
+    return;
+  });
+
+  (update.musig2_participants || []).forEach(participants => {
+    const keys = participants.participant_keys;
+
+    if (!isArray(keys) || !keys.length) {
+      throw new Error('ExpectedParticipantKeysForMusig2Participants');
+    }
+
+    if (!keys.every(isCompressedKey)) {
+      throw new Error('ExpectedCompressedKeysForMusig2Participants');
+    }
+
+    // PSBT fields are keyed by participant, so a key cannot sign twice
+    if (new Set(keys.map(n => n.toLowerCase())).size !== keys.length) {
+      throw new Error('UnsupportedRepeatedMusig2ParticipantKey');
+    }
+
+    return;
+  });
+
+  // A MuSig2 field is keyed by its input, aggregate, participant and leaf
+  const musig2FieldId = n => [
+    n.vin,
+    lower(n.aggregate_key),
+    lower(n.participant_key),
+    lower(n.leaf_hash),
+  ].join(':');
+
+  // MuSig2 nonces and partial signatures have the same keys
+  const checkMusig2Keys = n => {
+    if (!isIndex(n.vin, inputsCount)) {
+      throw new Error('ExpectedInputIndexForMusig2FieldToUpdatePsbt');
+    }
+
+    if (!isCompressedKey(n.aggregate_key)) {
+      throw new Error('ExpectedAggregateKeyForMusig2FieldToUpdatePsbt');
+    }
+
+    if (!isCompressedKey(n.participant_key)) {
+      throw new Error('ExpectedParticipantKeyForMusig2FieldToUpdatePsbt');
+    }
+
+    if (n.leaf_hash !== undefined && !isHash(n.leaf_hash)) {
+      throw new Error('ExpectedLeafHashForMusig2FieldToUpdatePsbt');
+    }
+
+    return;
+  };
+
+  (update.musig2_public_nonces || []).forEach(n => {
+    checkMusig2Keys(n);
+
+    if (!isNonce(n.public_nonce)) {
+      throw new Error('ExpectedPublicNonceForMusig2PublicNonce');
+    }
+
+    // A participant gives one nonce for an aggregate key and leaf
+    if (musig2Nonces.has(musig2FieldId(n))) {
+      throw new Error('UnexpectedDuplicateMusig2PublicNonceToUpdatePsbt');
+    }
+
+    musig2Nonces.add(musig2FieldId(n));
+
+    return;
+  });
+
+  (update.musig2_partial_signatures || []).forEach(n => {
+    checkMusig2Keys(n);
+
+    if (!isHash(n.partial_signature)) {
+      throw new Error('ExpectedPartialSignatureForMusig2PartialSignature');
+    }
+
+    // A participant gives one partial signature for an aggregate key and leaf
+    if (musig2Signatures.has(musig2FieldId(n))) {
+      throw new Error('UnexpectedDuplicateMusig2PartialSignatureToUpdatePsbt');
+    }
+
+    musig2Signatures.add(musig2FieldId(n));
 
     return;
   });
