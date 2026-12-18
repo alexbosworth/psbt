@@ -1,8 +1,7 @@
 const {equal} = require('node:assert').strict;
 const test = require('node:test');
 
-const {spawnBitcoindDocker} = require('ln-docker-daemons');
-
+const spawnBitcoindDocker = require('./../macros/spawn_bitcoind_docker');
 const spendWithBitcoind = require('./../macros/spend_musig2_with_bitcoind');
 
 // Regtest has no fee estimates, so the wallet needs a fallback fee rate

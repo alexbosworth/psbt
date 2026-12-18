@@ -1,6 +1,6 @@
 # Versions
 
-## 9.1.0
+## 9.1.1
 
 - `finalizePsbt` aggregates BIP 373 MuSig2 partial signatures into taproot
     key spend and script spend signatures

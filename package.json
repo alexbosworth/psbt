@@ -4,17 +4,13 @@
     "url": "https://x.com/alexbosworth"
   },
   "dependencies": {
-    "@alexbosworth/blockchain": "5.0.0",
+    "@alexbosworth/blockchain": "6.0.0",
     "bip66": "2.0.0",
     "bitcoin-ops": "1.4.1",
     "pushdata-bitcoin": "1.0.1",
     "tiny-secp256k1": "2.2.5"
   },
   "description": "Methods for working with BIP 174 PSBTs",
-  "devDependencies": {
-    "lightning": "15.0.0",
-    "ln-docker-daemons": "9.2.0"
-  },
   "directories": {
     "test": "test"
   },
@@ -51,5 +47,5 @@
     "integration-tests": "node test/integration",
     "test": "node --experimental-test-coverage --test test/bip32/*.js test/bips/*.js test/checks/*.js test/musig2/*.js test/properties/*.js test/psbts/*.js test/script/*.js test/sighash/*.js test/signatures/*.js test/spends/*.js test/transactions/*.js test/utxos/*.js"
   },
-  "version": "9.1.0"
+  "version": "9.1.1"
 }

@@ -11,7 +11,7 @@ const dirs = ['integration'];
 const asPath = file => join(file.path || file.parentPath, file.name);
 const flatten = arr => [].concat(...arr);
 
-// Integration tests run against LND and Core in Docker, apart from npm test
+// Integration tests run against Core in Docker, apart from npm test
 const files = flatten(dirs.map(dir => {
   return readdirSync(join(__dirname, dir), {withFileTypes: true}).map(asPath);
 }));
